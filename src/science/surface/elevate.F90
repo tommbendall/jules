@@ -114,7 +114,7 @@ REAL(KIND=real_jlslsm) ::                                                      &
                         ! Water tracer to water ratio at lowest atmos level
 ,cpm                                                                           &
                         ! Moist heat capacity at grid point
-,Lc_full                                                                       &
+,Lc_full
                         ! Temperature-dependent condensation latent heat
 ! Scalars
 INTEGER ::                                                                     &
