@@ -27,7 +27,7 @@ SUBROUTINE sf_evap (                                                           &
  land_index,surft_index,surft_pts,sm_levels,fland,                             &
  ashtf_prime_surft,canopy,dtrdz_1,flake,fracaero_t,fracaero_s,snow_surft,resfs,&
  resft,rhokh_1,tile_frac,smc_soilt,wt_ext_surft,timestep,r_gamma,              &
- fqw_1,fqw_surft,ftl_1,ftl_surft,tstar_surft,                                  &
+ fqw_1,fqw_surft,ftl_1,ftl_surft,tstar_surft,qw_1,                             &
  ecan,ecan_surft,elake_surft,esoil_soilt,esoil_surft,ei_surft,ext_soilt,       &
  sf_diag, non_lake_frac,                                                       &
  !New arguments replacing USE statements
@@ -41,8 +41,9 @@ SUBROUTINE sf_evap (                                                           &
 USE atm_fields_bounds_mod, ONLY: tdims
 USE theta_field_sizes, ONLY: t_i_length
 
-USE planet_constants_mod, ONLY: cp
+USE planet_constants_mod, ONLY: cpd => cp
 USE water_constants_mod, ONLY: lc, lf, tm
+USE jules_cpm_mod, ONLY: cpv_cpm, cl_cpm, ci_cpm
 
 USE ancil_info, ONLY: nsoilt
 
@@ -132,6 +133,10 @@ REAL(KIND=real_jlslsm) ::                                                      &
 ,tstar_surft(land_pts,nsurft)
 !                            ! INOUT Tile surface temperatures (K).
 
+REAL(KIND=real_jlslsm), INTENT(IN) ::                                          &
+ qw_1(tdims%i_start:tdims%i_end,tdims%j_start:tdims%j_end)
+!                            ! IN Total water mixing ratio at level 1 (kg/kg).
+
 TYPE (strnewsfdiag), INTENT(IN OUT) :: sf_diag
 
 REAL(KIND=real_jlslsm) ::                                                      &
@@ -211,6 +216,13 @@ REAL(KIND=real_jlslsm) ::                                                      &
 ,rhokh1_prime          ! Modified forward time-weighted
                        ! transfer coefficient.
 
+REAL(KIND=real_jlslsm) :: Lc_full
+                       ! Temperature-dependent latent heat of condensation (J/kg)
+REAL(KIND=real_jlslsm) :: Lf_full
+                       ! Temperature-dependent latent heat of fusion (J/kg)
+REAL(KIND=real_jlslsm) :: cpm
+                       ! Moist heat capacity at constant pressure (J/kg/K)
+
 INTEGER ::                                                                     &
  i,j                                                                           &
              ! Loop counter (horizontal field index).
@@ -236,7 +248,7 @@ IF (lhook) CALL dr_hook(ModuleName//':'//RoutineName,zhook_in,zhook_handle)
 !$OMP PARALLEL                                                                 &
 !$OMP DEFAULT(SHARED)                                                          &
 !$OMP PRIVATE(i,j,k,m,l,n,mm,edt,rhokh1_prime,diff_lat_htf,dtstar,             &
-!$OMP diff_sens_htf)
+!$OMP diff_sens_htf,Lc_full,Lf_full,cpm)
 
 DO n = 1,nsurft
 !$OMP DO SCHEDULE(STATIC)
@@ -260,6 +272,8 @@ DO n = 1,nsurft
 !$OMP DO SCHEDULE(STATIC)
   DO k = 1,surft_pts(n)
     l = surft_index(k,n)
+    Lc_full = lc - (cl_cpm - cpv_cpm) * (tstar_surft(l,n) - tm)
+    Lf_full = lf - (ci_cpm - cl_cpm)  * (tstar_surft(l,n) - tm)
     e_surft_old(l,n) = fqw_surft(l,n)
     IF (l_fix_neg_snow) THEN
       ! Calculate the sublimation or deposition on the snow fraction
@@ -270,18 +284,18 @@ DO n = 1,nsurft
                           (1.0 - flake(l,n)) *                                 &
                           (fracaero_t(l,n) - fracaero_s(l,n)) *                &
                           fqw_surft(l,n) / resft(l,n)
-      le_surft_old(l,n) = lc * fqw_surft(l,n)
+      le_surft_old(l,n) = Lc_full * fqw_surft(l,n)
       IF (snow_surft(l,n)  >   0.0) THEN
         ei_surft(l,n) = (1.0 - flake(l,n)) * fracaero_s(l,n) *                 &
                         fqw_surft(l,n) / resft(l,n)
-        le_surft_old(l,n) = le_surft_old(l,n) + lf * ei_surft(l,n)
+        le_surft_old(l,n) = le_surft_old(l,n) + Lf_full * ei_surft(l,n)
 
       END IF
     ELSE
       IF (snow_surft(l,n)  >   0.0) THEN
-        le_surft_old(l,n) = (lc + lf) * fqw_surft(l,n)
+        le_surft_old(l,n) = (Lc_full + Lf_full) * fqw_surft(l,n)
       ELSE
-        le_surft_old(l,n) = lc * fqw_surft(l,n)
+        le_surft_old(l,n) = Lc_full * fqw_surft(l,n)
       END IF
     END IF
   END DO
@@ -800,12 +814,15 @@ DO n = 1,nsurft
     i = land_index(l) - (j-1) * t_i_length
     rhokh1_prime = 1.0 / ( 1.0 / rhokh_1(l,n)                                  &
                        + r_gamma * dtrdz_1(i,j) )
-    diff_lat_htf = (lc + lf) * ei_surft(l,n) + lc * ecan_surft(l,n)            &
-                    + lc * esoil_surft(l,n) + lc * elake_surft(l,n)            &
+    Lc_full = lc - (cl_cpm - cpv_cpm) * (tstar_surft(l,n) - tm)
+    Lf_full = lf - (ci_cpm - cl_cpm)  * (tstar_surft(l,n) - tm)
+    cpm = cpd + cpv_cpm * qw_1(i,j)
+    diff_lat_htf = (Lc_full + Lf_full) * ei_surft(l,n) + Lc_full * ecan_surft(l,n) &
+                    + Lc_full * esoil_surft(l,n) + Lc_full * elake_surft(l,n)  &
                     - le_surft_old(l,n)
     dtstar = - diff_lat_htf /                                                  &
-                ( cp * rhokh1_prime + ashtf_prime_surft(l,n) )
-    diff_sens_htf = cp * rhokh1_prime * dtstar
+                ( cpm * rhokh1_prime + ashtf_prime_surft(l,n) )
+    diff_sens_htf = cpm * rhokh1_prime * dtstar
     ftl_surft(l,n) = ftl_surft(l,n) + diff_sens_htf
     tstar_surft(l,n) = tstar_surft(l,n) + dtstar
     dftl(l) = dftl(l) + tile_frac(l,n) * diff_sens_htf

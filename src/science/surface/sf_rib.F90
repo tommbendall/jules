@@ -28,7 +28,7 @@ SUBROUTINE sf_rib (                                                            &
 USE atm_fields_bounds_mod, ONLY: tdims
 USE theta_field_sizes, ONLY: t_i_length
 
-USE planet_constants_mod, ONLY: cp, g
+USE planet_constants_mod, ONLY: cpd => cp, g
 
 USE parkind1, ONLY: jprb, jpim
 USE yomhook, ONLY: lhook, dr_hook
@@ -116,7 +116,7 @@ IF (lhook) CALL dr_hook(ModuleName//':'//RoutineName,zhook_in,zhook_handle)
 !$OMP SCHEDULE(STATIC)                                                         &
 !$OMP DEFAULT(NONE)                                                            &
 !$OMP PRIVATE(l,k,j,i,dtemp,dq)                                                &
-!$OMP SHARED(surft_pts,surft_index,pts_index,t_i_length,t_elev,tstar,g,cp,     &
+!$OMP SHARED(surft_pts,surft_index,pts_index,t_i_length,t_elev,tstar,g,cpd,    &
 !$OMP        z1_tq,z0m,z0h,q_elev,qstar,db,bt_1,bq_1,resft,rib,z1_uv,vshr,     &
 !$OMP        zdt,l_vegdrag)
 DO k = 1,surft_pts
@@ -129,9 +129,9 @@ DO k = 1,surft_pts
   !!    humidity jumps across the surface layer.
   !-----------------------------------------------------------------------
   IF (l_vegdrag) THEN
-    dtemp = t_elev(l) - tstar(l) + (g / cp) * (z1_tq(i,j) + zdt(l) - z0h(l))
+    dtemp = t_elev(l) - tstar(l) + (g / cpd) * (z1_tq(i,j) + zdt(l) - z0h(l))
   ELSE
-    dtemp = t_elev(l) - tstar(l) + (g / cp) * (z1_tq(i,j) + z0m(l) - z0h(l))
+    dtemp = t_elev(l) - tstar(l) + (g / cpd) * (z1_tq(i,j) + z0m(l) - z0h(l))
                                                                    !P243.118
   END IF
   dq = q_elev(l) - qstar(l)                                        !P243.119

@@ -39,6 +39,8 @@ SUBROUTINE jules_land_sf_implicit (                                            &
  lw_down,sw_surft,sky,t_soil_soilt,r_gamma,alpha1,ashtf_prime_surft,           &
  dtrdz_charney_grid_1,fracaero_t,fracaero_s,resfs,resft,rhokh_surft,           &
  emis_surft,snow_surft,dtstar_surft,                                           &
+! IN moisture at level 1 :
+ qw_1,                                                                         &
 ! INOUT data :
  tstar_surft,fqw_surft,fqw_1,ftl_1,ftl_surft,sf_diag,                          &
 ! OUT Diagnostic not requiring STASH flags :
@@ -244,6 +246,10 @@ REAL(KIND=real_jlslsm), INTENT(IN) :: fqw_evapsrce_wtrac(land_pts,             &
                                                n_evap_srce,nsurft,n_wtrac_jls)
                              ! Water tracer surface FQW for each
                              !     evap source for land tiles (kg/m2/s)
+
+REAL(KIND=real_jlslsm), INTENT(IN) ::                                          &
+ qw_1(tdims%i_start:tdims%i_end,tdims%j_start:tdims%j_end)
+                             ! IN Total water mixing ratio at level 1 (kg/kg).
 
 
 !--------------------------------------------------------------------
@@ -568,7 +574,7 @@ CALL sf_evap (                                                                 &
   land_index,surft_index,surft_pts,sm_levels,fland,                            &
   ashtf_prime_surft,canopy,dtrdz_charney_grid_1,flake,fracaero_t,fracaero_s,   &
   snow_surft,resfs,resft,rhokh_surft,tile_frac,smc_soilt,wt_ext_surft,         &
-  timestep,r_gamma,fqw_1,fqw_surft,ftl_1,ftl_surft,tstar_surft,                &
+  timestep,r_gamma,fqw_1,fqw_surft,ftl_1,ftl_surft,tstar_surft,qw_1,           &
   ecan,ecan_surft,elake_surft,esoil_soilt,esoil_surft,ei_surft,ext_soilt,      &
   sf_diag, non_lake_frac,                                                      &
   ! crop_vars_mod (IN)
@@ -618,7 +624,7 @@ DO n = 1,nsurft
     fracaero_s(:,n),resft(:,n),rhokh_surft(:,n),tile_frac(:,n),                &
     timestep,r_gamma, ei_surft(:,n),fqw_1,ftl_1,fqw_surft(:,n),ftl_surft(:,n), &
     tstar_surft(:,n),snow_surft(:,n),snowdep_surft(:,n),                       &
-    melt_surft(:,n),snowinc_surft(:,n)                                         &
+    melt_surft(:,n),snowinc_surft(:,n),qw_1                                    &
     )
 
   !-----------------------------------------------------------------------
@@ -648,7 +654,7 @@ DO n = 1,nsurft
       timestep,r_gamma,                                                        &
       ei_surft(:,n),fqw_1,ftl_1,fqw_surft(:,n),ftl_surft(:,n),                 &
       tstar_surft(:,n),lake_ice_mass,lake_ice_mass / rho_snow_const,           &
-      melt_ice_surft(:,n),snowinc_flake(:,n)                                   &
+      melt_ice_surft(:,n),snowinc_flake(:,n),qw_1                              &
         )
   END IF
 

@@ -51,6 +51,7 @@
             "/src/control/shared/jules_radiation_mod.F90",
             "/src/control/shared/jules_soil_ecosse_mod.F90",
             "/src/control/shared/max_dimensions.F90",
+            "/src/control/shared/jules_cpm_mod.F90",
             "/src/control/shared/jules_surface_mod.F90",
             "/src/control/shared/jules_water_resources_mod.F90",
             "/src/control/shared/jules_water_tracers_mod.F90",

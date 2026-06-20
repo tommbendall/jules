@@ -26,12 +26,13 @@ SUBROUTINE sf_melt (                                                           &
 ,ei_surft,fqw_1,ftl_1,fqw_surft,ftl_surft                                      &
 ,tstar_surft,snow_surft,snowdepth                                              &
 ,melt_surft,snowinc_surft                                                      &
+,qw_1                                                                          &
  )
 
 USE atm_fields_bounds_mod, ONLY: tdims
 USE theta_field_sizes, ONLY: t_i_length
 
-USE planet_constants_mod, ONLY: cp
+USE planet_constants_mod, ONLY: cpd => cp
 
 USE jules_snow_mod, ONLY: maskd, rho_snow_const,                               &
                           frac_snow_subl_melt, l_snowdep_surf
@@ -40,6 +41,8 @@ USE jules_science_fixes_mod, ONLY: l_fix_snow_frac, l_fix_neg_snow
 
 USE water_constants_mod, ONLY:                                                 &
  lc, lf, rho_water, tm
+
+USE jules_cpm_mod, ONLY: cpv_cpm, cl_cpm, ci_cpm
 
 USE parkind1, ONLY: jprb, jpim
 USE yomhook, ONLY: lhook, dr_hook
@@ -96,6 +99,10 @@ REAL(KIND=real_jlslsm) ::                                                      &
 ,snowdepth(points)
 !                           ! INOUT Depth of snow on tile (m).
 
+REAL(KIND=real_jlslsm), INTENT(IN) ::                                          &
+ qw_1(tdims%i_start:tdims%i_end,tdims%j_start:tdims%j_end)
+!                           ! IN Total water mixing ratio at level 1 (kg/kg).
+
 REAL(KIND=real_jlslsm) ::                                                      &
  melt_surft(points)                                                            &
 !                           ! OUT Surface snowmelt on tiles (kg/m2/s).
@@ -122,6 +129,13 @@ REAL(KIND=real_jlslsm) ::                                                      &
                       ! Snow available for melting.
 ,snow_density
                       ! Density of snow on input
+
+REAL(KIND=real_jlslsm) :: Lc_full
+                      ! Temperature-dependent latent heat of condensation (J/kg)
+REAL(KIND=real_jlslsm) :: Lf_full
+                      ! Temperature-dependent latent heat of fusion (J/kg)
+REAL(KIND=real_jlslsm) :: cpm
+                      ! Moist heat capacity at constant pressure (J/kg/K)
 INTEGER ::                                                                     &
  i,j                                                                           &
                       ! Loop counter - full horizontal field.
@@ -148,7 +162,7 @@ melt_surft(:) = 0.0
 !$OMP SCHEDULE(STATIC)                                                         &
 !$OMP DEFAULT(SHARED)                                                          &
 !$OMP PRIVATE(k,j,i,l,snow_density,snow_new,rhokh1_prime,lcmelt,lsmelt,dtstar, &
-!$OMP         dftl,dfqw)
+!$OMP         dftl,dfqw,Lc_full,Lf_full,cpm)
 DO k = 1,surft_pts
   l = surft_index(k)
   j=(pts_index(l) - 1) / t_i_length + 1
@@ -175,19 +189,22 @@ DO k = 1,surft_pts
   snowinc_surft(l) = - MIN(snow_surft(l), ei_surft(l) * timestep )
   snow_new = MAX( 0.0, snow_surft(l) + snowinc_surft(l))
   IF ( snow_new >  0.0 .AND. tstar_surft(l) >  tm ) THEN
+    Lc_full = lc - (cl_cpm - cpv_cpm) * (tstar_surft(l) - tm)
+    Lf_full = lf - (ci_cpm - cl_cpm)  * (tstar_surft(l) - tm)
+    cpm = cpd + cpv_cpm * qw_1(i,j)
     rhokh1_prime = 1.0 / ( 1.0 / rhokh_1(l)                                    &
                        + r_gamma * dtrdz_1(i,j) )
     IF (l_fix_neg_snow) THEN
       ! This fix renders lcmelt superfluous, but to avoid more complicated
       ! logic it is clearest to retain it for now and remove it once the old
       ! functionality is no longer needed.
-      lsmelt = (cp + (lf * fracs(l) + lc * resft(l)) * alpha1(l)) *            &
+      lsmelt = (cpm + (Lf_full * fracs(l) + Lc_full * resft(l)) * alpha1(l)) * &
                rhokh1_prime + ashtf_prime(l)
       lcmelt = lsmelt
     ELSE
-      lcmelt = (cp + lc * alpha1(l) * resft(l)) * rhokh1_prime                 &
+      lcmelt = (cpm + Lc_full * alpha1(l) * resft(l)) * rhokh1_prime           &
                + ashtf_prime(l)
-      lsmelt = lcmelt + lf * alpha1(l) * rhokh1_prime
+      lsmelt = lcmelt + Lf_full * alpha1(l) * rhokh1_prime
     END IF
     !   Note the use of lcmelt in the following IF-block. In line with the
     !   preceeding comment, this should be lsmelt, but lcmelt is used to
@@ -200,22 +217,22 @@ DO k = 1,surft_pts
         ! is of order EPSILON (i.e., x^2.0/2.0 ~ EPSILON)
         snowinc_surft(l) = - MIN(snow_surft(l),                                &
           (lcmelt * (tstar_surft(l) - tm) *                                    &
-          maskd * snow_new / snow_density / lf +                               &
+          maskd * snow_new / snow_density / Lf_full +                          &
           ei_surft(l)) * timestep)
       ELSE
         snowinc_surft(l) = - MIN(snow_surft(l),                                &
           (lcmelt * (tstar_surft(l) - tm) *                                    &
-          (1.0 - EXP(-maskd * snow_new / snow_density)) / lf +                 &
+          (1.0 - EXP(-maskd * snow_new / snow_density)) / Lf_full +            &
           ei_surft(l)) * timestep)
       END IF
     ELSE
       snowinc_surft(l) = - MIN(snow_surft(l),                                  &
-        (lcmelt * (tstar_surft(l) - tm) / lf + ei_surft(l)) * timestep)
+        (lcmelt * (tstar_surft(l) - tm) / Lf_full + ei_surft(l)) * timestep)
     END IF
     melt_surft(l) = - snowinc_surft(l) / timestep - ei_surft(l)
-    dtstar = - lf * melt_surft(l) / lsmelt
+    dtstar = - Lf_full * melt_surft(l) / lsmelt
     tstar_surft(l) = tstar_surft(l) + dtstar
-    dftl = cp * rhokh1_prime * dtstar
+    dftl = cpm * rhokh1_prime * dtstar
     dfqw = alpha1(l) * resft(l) * rhokh1_prime * dtstar
     ftl_surft(l) = ftl_surft(l) + dftl
     fqw_surft(l) = fqw_surft(l) + dfqw

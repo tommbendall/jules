@@ -56,6 +56,8 @@ SUBROUTINE jules_ssi_sf_implicit (                                             &
  sw_sicat,                                                                     &
  ! water tracers (IN)
  fqw_sea_wtrac, fqw_sicat_wtrac,                                               &
+ ! moisture at level 1 (IN)
+ qw_1,                                                                         &
  ! water tracers (IN OUT)
  fqw_1_wtrac, dfqw_wtrac,                                                      &
  ! water tracers (OUT)
@@ -308,6 +310,11 @@ REAL(KIND=real_jlslsm), INTENT(IN) :: fqw_sicat_wtrac(                         &
                                                nice_use, n_wtrac_jls)
                             ! Water tracer surface flux over sea ice
                             !  from explicit scheme per ice cat (kg/m2/s)
+
+REAL(KIND=real_jlslsm), INTENT(IN) ::                                          &
+ qw_1(tdims%i_start:tdims%i_end,tdims%j_start:tdims%j_end)
+                            ! IN Total water mixing ratio at level 1 (kg/kg).
+
 ! Water tracers (INOUT)
 REAL(KIND=real_jlslsm), INTENT(IN OUT) :: fqw_1_wtrac(                         &
                                          tdims%i_start:tdims%i_end,            &
@@ -662,7 +669,7 @@ IF ( .NOT. l_correct ) THEN
         ei_sice(:,:,n),fqw_1,ftl_1,fqw_ice(:,:,n),ftl_ice(:,:,n),              &
         tstar_sice_cat(:,:,n),array_one_e_six,                                 &
         array_one_e_six / rho_snow_const,                                      &
-        sice_melt(:,:,n),snowinc_sice(:,:,1)                                   &
+        sice_melt(:,:,n),snowinc_sice(:,:,1),qw_1                              &
         )
 
       IF (sf_diag%simlt) THEN
@@ -716,7 +723,7 @@ IF ( .NOT. l_correct ) THEN
         dei_sice_ncat,fqw_1,ftl_1,dfqw_sice_ncat,dftl_sice_ncat,               &
         tstar_sic(:,:,n),array_one_e_six,                                      &
         array_one_e_six / rho_snow_const,                                      &
-        sice_melt(:,:,n),snowinc_sice(:,:,1)                                   &
+        sice_melt(:,:,n),snowinc_sice(:,:,1),qw_1                              &
         )
 
 !$OMP PARALLEL DO                                                              &
