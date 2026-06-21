@@ -56,12 +56,12 @@ SUBROUTINE jules_ssi_sf_implicit (                                             &
  sw_sicat,                                                                     &
  ! water tracers (IN)
  fqw_sea_wtrac, fqw_sicat_wtrac,                                               &
- ! moisture at level 1 (IN)
- qw_1,                                                                         &
  ! water tracers (IN OUT)
  fqw_1_wtrac, dfqw_wtrac,                                                      &
  ! water tracers (OUT)
- e_sea_wtrac, ei_sice_wtrac)
+ e_sea_wtrac, ei_sice_wtrac,                                                   &
+ ! moisture at level 1 (IN)
+ qw_1)
 
 USE csigma,                   ONLY:                                            &
  sbcon
@@ -311,10 +311,6 @@ REAL(KIND=real_jlslsm), INTENT(IN) :: fqw_sicat_wtrac(                         &
                             ! Water tracer surface flux over sea ice
                             !  from explicit scheme per ice cat (kg/m2/s)
 
-REAL(KIND=real_jlslsm), INTENT(IN) ::                                          &
- qw_1(tdims%i_start:tdims%i_end,tdims%j_start:tdims%j_end)
-                            ! IN Total water mixing ratio at level 1 (kg/kg).
-
 ! Water tracers (INOUT)
 REAL(KIND=real_jlslsm), INTENT(IN OUT) :: fqw_1_wtrac(                         &
                                          tdims%i_start:tdims%i_end,            &
@@ -338,6 +334,10 @@ REAL(KIND=real_jlslsm), INTENT(OUT) :: ei_sice_wtrac(                          &
                                             nice_use,n_wtrac_jls)
                             ! Water tracer sublimation from sea ice per
                             !   ice category (kg/m2/s)
+
+REAL(KIND=real_jlslsm), INTENT(IN) ::                                          &
+ qw_1(tdims%i_start:tdims%i_end,tdims%j_start:tdims%j_end)
+                            ! IN Total water mixing ratio at level 1 (kg/kg).
 
 !--------------------------------------------------------------------
 !  Workspace :-
