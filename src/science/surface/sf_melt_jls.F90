@@ -230,20 +230,24 @@ DO k = 1,surft_pts
         (lcmelt * (tstar_surft(l) - tm) / Lf_full + ei_surft(l)) * timestep)
     END IF
     melt_surft(l) = - snowinc_surft(l) / timestep - ei_surft(l)
-    dtstar = - Lf_full * melt_surft(l) / lsmelt
-    tstar_surft(l) = tstar_surft(l) + dtstar
-    dftl = cpm * rhokh1_prime * dtstar
-    dfqw = alpha1(l) * resft(l) * rhokh1_prime * dtstar
-    ftl_surft(l) = ftl_surft(l) + dftl
-    fqw_surft(l) = fqw_surft(l) + dfqw
-    ei_surft(l) = ei_surft(l) + dfqw
-    !-----------------------------------------------------------------------
-    !  Update gridbox-mean quantities
-    !-----------------------------------------------------------------------
-    dftl = tile_frac(l) * dftl
-    dfqw = tile_frac(l) * dfqw
-    ftl_1(i,j) = ftl_1(i,j) + fld_sea(i,j) * dftl
-    fqw_1(i,j) = fqw_1(i,j) + fld_sea(i,j) * dfqw
+    ! Guard against lsmelt=0 (zero exchange and conductive flux), which
+    ! can occur for sea-ice tiles with rhokh=0 and ashtf_prime=0.
+    IF (lsmelt > 0.0) THEN
+      dtstar = - Lf_full * melt_surft(l) / lsmelt
+      tstar_surft(l) = tstar_surft(l) + dtstar
+      dftl = cpm * rhokh1_prime * dtstar
+      dfqw = alpha1(l) * resft(l) * rhokh1_prime * dtstar
+      ftl_surft(l) = ftl_surft(l) + dftl
+      fqw_surft(l) = fqw_surft(l) + dfqw
+      ei_surft(l) = ei_surft(l) + dfqw
+      !-----------------------------------------------------------------------
+      !  Update gridbox-mean quantities
+      !-----------------------------------------------------------------------
+      dftl = tile_frac(l) * dftl
+      dfqw = tile_frac(l) * dfqw
+      ftl_1(i,j) = ftl_1(i,j) + fld_sea(i,j) * dftl
+      fqw_1(i,j) = fqw_1(i,j) + fld_sea(i,j) * dfqw
+    END IF
   END IF
 END DO
 !$OMP END PARALLEL DO
