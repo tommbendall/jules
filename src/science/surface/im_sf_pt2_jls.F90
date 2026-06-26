@@ -25,7 +25,7 @@ SUBROUTINE im_sf_pt2 (                                                         &
 ,flandg,tile_frac,snow_surft,nice_use,ice_fract,ice_fract_cat                  &
 ,r_gamma,gamma1_in,gamma2_in,alpha1,alpha1_sea,alpha1_sice                     &
 ,ashtf_prime,ashtf_prime_sea,ashtf_prime_surft                                 &
-,resft,dtstar_surft,dtstar_sea,dtstar_sice                                     &
+,resft,fracs,dtstar_surft,dtstar_sea,dtstar_sice                               &
 ,rhokm_u_1,rhokm_v_1,rhokh_1,rhokh1_sice,rhokh1_sea                            &
 ,ctctq1,dqw1_1,dtl1_1,cq_cm_u_1                                                &
 ,cq_cm_v_1,du_1,dv_1,du_star1,dv_star1,flandg_u,flandg_v                       &
@@ -49,7 +49,7 @@ USE jules_cpm_mod,        ONLY: cpv_cpm, cl_cpm, ci_cpm
 USE water_constants_mod, ONLY: lc, lf, tm
 USE jules_surface_mod, ONLY: l_epot_corr
 USE jules_sea_seaice_mod, ONLY: l_use_dtstar_sea, beta_evap
-USE jules_science_fixes_mod, ONLY: l_dtcanfix
+USE jules_science_fixes_mod, ONLY: l_dtcanfix, l_fix_neg_snow
 
 USE parkind1, ONLY: jprb, jpim
 USE yomhook, ONLY: lhook, dr_hook
@@ -129,6 +129,9 @@ REAL(KIND=real_jlslsm) ::                                                      &
 !                                  !    for sea-ice
 ,resft(land_pts,nsurft)                                                        &
                              ! IN Total resistance factor
+,fracs(land_pts,nsurft)                                                        &
+                             ! IN Fraction of the grid-box with sublimation or
+                             !    deposition.
 ,epot_surft(land_pts,nsurft)                                                   &
                              ! IN surface tile potential
 !                                  !    evaporation
@@ -485,8 +488,12 @@ IF ( .NOT. l_correct ) THEN
       Lf_full = lf - (ci_cpm - cl_cpm)  * (tstar_surft(l,n) - tm)
       Ls_full = Lc_full + Lf_full
       cpm = cpd + cpv_cpm * qw_1(i,j)
-      lat_ht  = Lc_full
-      IF (snow_surft(l,n) >  0.0) lat_ht = Ls_full
+      lat_ht = lc_full
+      IF (l_fix_neg_snow) THEN
+        IF (resft(l,n) > 0.0) lat_ht = lc_full + lf_full * fracs(l,n) / resft(l,n)
+      ELSE
+        IF (snow_surft(l,n) >  0.0) lat_ht = ls_full
+      END IF
 
       rhokpm(l,n) = rhokh_1(l,n) / ( ashtf_prime_surft(l,n) +                  &
                rhokh_1(l,n) * (lat_ht * alpha1(l,n) * resft(l,n) + cpm) )
