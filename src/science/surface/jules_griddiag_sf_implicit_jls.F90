@@ -56,7 +56,8 @@ SUBROUTINE jules_griddiag_sf_implicit (                                        &
 USE csigma,                   ONLY:                                            &
  sbcon
 
-USE planet_constants_mod,     ONLY: cp
+USE jules_cpm_mod,            ONLY: cpv_cpm, cl_cpm, ci_cpm
+USE planet_constants_mod,     ONLY: cpd => cp
 
 USE atm_fields_bounds_mod,    ONLY:                                            &
   tdims, udims, vdims, pdims, tdims_s, udims_s, vdims_s
@@ -76,7 +77,7 @@ USE timestep_mod,             ONLY:                                            &
   timestep
 
 USE water_constants_mod,      ONLY:                                            &
-  lc, lf
+  lc, lf, tm
 
 USE parkind1,                 ONLY:                                            &
   jprb, jpim
@@ -364,6 +365,10 @@ INTEGER(KIND=jpim), PARAMETER :: zhook_in  = 0
 INTEGER(KIND=jpim), PARAMETER :: zhook_out = 1
 REAL(KIND=jprb)               :: zhook_handle
 
+REAL(KIND=real_jlslsm) :: cpm      ! Moist heat capacity at grid point
+REAL(KIND=real_jlslsm) :: Lc_full  ! Temperature-dependent condensation L
+REAL(KIND=real_jlslsm) :: Lf_full  ! Temperature-dependent fusion L
+
 CHARACTER(LEN=*), PARAMETER :: RoutineName='JULES_GRIDDIAG_SF_IMPLICIT'
 
 IF (lhook) CALL dr_hook(ModuleName//':'//RoutineName,zhook_in,zhook_handle)
@@ -377,13 +382,14 @@ IF ( .NOT. l_correct ) THEN
 
 !$OMP PARALLEL                                                                 &
 !$OMP DEFAULT(SHARED)                                                          &
-!$OMP PRIVATE(i,j,k,l,n)
+!$OMP PRIVATE(i,j,k,l,n,cpm)
 !$OMP DO SCHEDULE(STATIC)
 
   DO j = tdims%j_start,tdims%j_end
     DO i = tdims%i_start,tdims%i_end
       qim_1(i,j) = qw_1(i,j) + dqw1_1(i,j) - ctctq1(i,j) * fqw_1(i,j)
-      tim_1(i,j) = tl_1(i,j) + dtl1_1(i,j) - ctctq1(i,j) * ftl_1(i,j) / cp
+      cpm = cpd + cpv_cpm * qw_1(i,j)
+      tim_1(i,j) = tl_1(i,j) + dtl1_1(i,j) - ctctq1(i,j) * ftl_1(i,j) / cpm
     END DO
   END DO
 !$OMP END DO NOWAIT
@@ -484,12 +490,15 @@ IF ( .NOT. l_correct ) THEN
 !$OMP PARALLEL DO                                                              &
 !$OMP SCHEDULE(STATIC)                                                         &
 !$OMP DEFAULT(NONE)                                                            &
-!$OMP PRIVATE(j,i)                                                             &
-!$OMP SHARED(tdims,sf_diag,fqw_1,flandg,ei_land,ei_sice_sm)
+!$OMP PRIVATE(j,i,Lc_full,Lf_full)                                             &
+!$OMP SHARED(tdims,sf_diag,fqw_1,flandg,ei_land,ei_sice_sm,                    &
+!$OMP        tstar,cpv_cpm,cl_cpm,ci_cpm)
     DO j = tdims%j_start,tdims%j_end
       DO i = tdims%i_start,tdims%i_end
-        sf_diag%latent_heat(i,j) = lc * fqw_1(i,j)                             &
-                                   + lf * (flandg(i,j) * ei_land(i,j) +        &
+        Lc_full = lc - (cl_cpm - cpv_cpm) * (tstar(i,j) - tm)
+        Lf_full = lf - (ci_cpm - cl_cpm)  * (tstar(i,j) - tm)
+        sf_diag%latent_heat(i,j) = Lc_full * fqw_1(i,j)                        &
+                                   + Lf_full * (flandg(i,j) * ei_land(i,j) +   &
                                    (1.0 - flandg(i,j)) * ei_sice_sm(i,j))
       END DO
     END DO
@@ -505,11 +514,12 @@ IF ( .NOT. l_correct ) THEN
 !$OMP PARALLEL DO                                                              &
 !$OMP SCHEDULE(STATIC)                                                         &
 !$OMP DEFAULT(NONE)                                                            &
-!$OMP PRIVATE(j,i)                                                             &
-!$OMP SHARED(ftl_1,tdims,cp)
+!$OMP PRIVATE(j,i,cpm)                                                         &
+!$OMP SHARED(ftl_1,tdims,cpd,cpv_cpm,qw_1)
   DO j = tdims%j_start,tdims%j_end
     DO i = tdims%i_start,tdims%i_end
-      ftl_1(i,j) = ftl_1(i,j) / cp
+      cpm = cpd + cpv_cpm * qw_1(i,j)
+      ftl_1(i,j) = ftl_1(i,j) / cpm
     END DO
   END DO
 !$OMP END PARALLEL DO
@@ -518,7 +528,7 @@ ELSE ! L_correct = true: 2nd stage of the scheme
 
 !$OMP PARALLEL                                                                 &
 !$OMP DEFAULT(SHARED)                                                          &
-!$OMP PRIVATE(j,i)
+!$OMP PRIVATE(j,i,cpm)
 
   !-----------------------------------------------------------------------
   ! Rescale to Watts/m^2 as this is the final call to the imp BL solver
@@ -528,7 +538,8 @@ ELSE ! L_correct = true: 2nd stage of the scheme
 !$OMP DO SCHEDULE(STATIC)
   DO j = tdims%j_start,tdims%j_end
     DO i = tdims%i_start,tdims%i_end
-      ftl_1(i,j) = cp * ftl_1(i,j)
+      cpm = cpd + cpv_cpm * qw_1(i,j)
+      ftl_1(i,j) = cpm * ftl_1(i,j)
     END DO
   END DO
 !$OMP END DO NOWAIT

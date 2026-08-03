@@ -59,12 +59,16 @@ SUBROUTINE jules_ssi_sf_implicit (                                             &
  ! water tracers (IN OUT)
  fqw_1_wtrac, dfqw_wtrac,                                                      &
  ! water tracers (OUT)
- e_sea_wtrac, ei_sice_wtrac)
+ e_sea_wtrac, ei_sice_wtrac,                                                   &
+ ! moisture at level 1 (IN)
+ qw_1)
 
 USE csigma,                   ONLY:                                            &
  sbcon
 
-USE planet_constants_mod,     ONLY: cp
+USE planet_constants_mod,     ONLY: cpd => cp
+
+USE jules_cpm_mod,           ONLY: cpv_cpm, cl_cpm, ci_cpm
 
 USE atm_fields_bounds_mod,    ONLY: tdims, pdims
 
@@ -88,7 +92,7 @@ USE jules_surface_mod,        ONLY:                                            &
   iscrntdiag
 
 USE water_constants_mod,      ONLY:                                            &
-  lc, lf, tfs
+  lc, lf, tm, tfs
 
 USE jules_water_tracers_mod,  ONLY: l_wtrac_imp_jls, standard_ratio_wtrac
 USE sf_ssi_imp_wtrac_mod,     ONLY: sf_ssi_imp_wtrac
@@ -308,6 +312,7 @@ REAL(KIND=real_jlslsm), INTENT(IN) :: fqw_sicat_wtrac(                         &
                                                nice_use, n_wtrac_jls)
                             ! Water tracer surface flux over sea ice
                             !  from explicit scheme per ice cat (kg/m2/s)
+
 ! Water tracers (INOUT)
 REAL(KIND=real_jlslsm), INTENT(IN OUT) :: fqw_1_wtrac(                         &
                                          tdims%i_start:tdims%i_end,            &
@@ -331,6 +336,10 @@ REAL(KIND=real_jlslsm), INTENT(OUT) :: ei_sice_wtrac(                          &
                                             nice_use,n_wtrac_jls)
                             ! Water tracer sublimation from sea ice per
                             !   ice category (kg/m2/s)
+
+REAL(KIND=real_jlslsm), INTENT(IN) ::                                          &
+ qw_1(tdims%i_start:tdims%i_end,tdims%j_start:tdims%j_end)
+                            ! IN Total water mixing ratio at level 1 (kg/kg).
 
 !--------------------------------------------------------------------
 !  Workspace :-
@@ -379,6 +388,8 @@ REAL(KIND=real_jlslsm) ::                                                      &
 ,array_one_e_six(t_i_length * t_j_length)
                              ! Array of 1.0e6
 
+REAL(KIND=real_jlslsm) :: cpm, Lc_full, Lf_full
+
 !  Local scalars :-
 
 INTEGER ::                                                                     &
@@ -426,8 +437,8 @@ IF ( .NOT. l_correct ) THEN
 
 !$OMP PARALLEL                                                                 &
 !$OMP DEFAULT(NONE)                                                            &
-!$OMP PRIVATE(n,j,i)                                                           &
-!$OMP SHARED(tdims,h_sea,nice_use,ftl_ice,cp)
+!$OMP PRIVATE(n,j,i,cpm)                                                       &
+!$OMP SHARED(tdims,h_sea,nice_use,ftl_ice,qw_1,cpd,cpv_cpm)
 
   !-----------------------------------------------------------------------
   ! 6.1 Convert FTL to sensible heat flux in Watts per square metre.
@@ -436,7 +447,8 @@ IF ( .NOT. l_correct ) THEN
 !$OMP DO SCHEDULE(STATIC)
   DO j = tdims%j_start,tdims%j_end
     DO i = tdims%i_start,tdims%i_end
-      h_sea(i,j) = cp * h_sea(i,j)
+      cpm = cpd + cpv_cpm * qw_1(i,j)
+      h_sea(i,j) = cpm * h_sea(i,j)
     END DO
   END DO
 !$OMP END DO NOWAIT
@@ -445,7 +457,8 @@ IF ( .NOT. l_correct ) THEN
 !$OMP DO SCHEDULE(STATIC)
     DO j = tdims%j_start,tdims%j_end
       DO i = tdims%i_start,tdims%i_end
-        ftl_ice(i,j,n) = cp * ftl_ice(i,j,n)
+        cpm = cpd + cpv_cpm * qw_1(i,j)
+        ftl_ice(i,j,n) = cpm * ftl_ice(i,j,n)
       END DO
     END DO
 !$OMP END DO NOWAIT
@@ -662,7 +675,7 @@ IF ( .NOT. l_correct ) THEN
         ei_sice(:,:,n),fqw_1,ftl_1,fqw_ice(:,:,n),ftl_ice(:,:,n),              &
         tstar_sice_cat(:,:,n),array_one_e_six,                                 &
         array_one_e_six / rho_snow_const,                                      &
-        sice_melt(:,:,n),snowinc_sice(:,:,1)                                   &
+        sice_melt(:,:,n),snowinc_sice(:,:,1),qw_1                              &
         )
 
       IF (sf_diag%simlt) THEN
@@ -676,6 +689,7 @@ IF ( .NOT. l_correct ) THEN
           l = sice_index_ncat(k,n)
           j=(ssi_index(l) - 1) / t_i_length + 1
           i = ssi_index(l) - (j-1) * t_i_length
+          ! lf assumes the melting occurs at 0 degrees C (the melting point).
           sf_diag%sice_mlt_htf(i,j,n) = lf * sice_melt(i,j,n)
         END DO
 !$OMP END PARALLEL DO
@@ -716,7 +730,7 @@ IF ( .NOT. l_correct ) THEN
         dei_sice_ncat,fqw_1,ftl_1,dfqw_sice_ncat,dftl_sice_ncat,               &
         tstar_sic(:,:,n),array_one_e_six,                                      &
         array_one_e_six / rho_snow_const,                                      &
-        sice_melt(:,:,n),snowinc_sice(:,:,1)                                   &
+        sice_melt(:,:,n),snowinc_sice(:,:,1),qw_1                              &
         )
 
 !$OMP PARALLEL DO                                                              &
@@ -730,6 +744,7 @@ IF ( .NOT. l_correct ) THEN
         l = sice_index_ncat(k,n)
         j=(ssi_index(l) - 1) / t_i_length + 1
         i = ssi_index(l) - (j-1) * t_i_length
+        ! lf assumes the melting occurs at 0 degrees C (the melting point).
         IF (sf_diag%simlt) sf_diag%sice_mlt_htf(i,j,n) = lf * sice_melt(i,j,n)
         ! Add weighted increments to ftl_ice, fqw_ice and ei_sice
         ftl_ice(i,j,1) = ftl_ice(i,j,1)                                        &
@@ -787,7 +802,7 @@ IF ( .NOT. l_correct ) THEN
 
 !$OMP PARALLEL                                                                 &
 !$OMP DEFAULT(SHARED)                                                          &
-!$OMP PRIVATE(i,j,k,l,n)
+!$OMP PRIVATE(i,j,k,l,n,Lc_full,Lf_full)
 
   !-----------------------------------------------------------------------
   !     Gridbox-mean surface temperature and net surface heat fluxes
@@ -864,6 +879,7 @@ IF ( .NOT. l_correct ) THEN
               radnet_sice(i,j,n) = radnet_sice(i,j,n) + emis_sice *            &
                 ( lw_down(i,j) - sbcon * tstar_sice_cat(i,j,n)**4 )
 
+              ! lf assumes the sea-ice melting occurs at 0 degrees C.
               surf_ht_flux_sice(i,j,n) = radnet_sice(i,j,n) -                  &
                                ftl_ice(i,j,n) - ls * fqw_ice(i,j,n) -          &
                                lf * sice_melt(i,j,n)
@@ -911,6 +927,7 @@ IF ( .NOT. l_correct ) THEN
 
           DO n = 1,nice
             IF ( ice_fract_ncat(i,j,n) > 0.0 ) THEN
+              ! lf assumes the sea-ice melting occurs at 0 degrees C.
               surf_ht_flux_sice(i,j,n) = radnet_sice(i,j,1) -                  &
                                4.0 * emis_sice * sbcon *                       &
                                tstar_sice(i,j)**3 *                            &
@@ -972,7 +989,10 @@ IF ( .NOT. l_correct ) THEN
 !$OMP DO SCHEDULE(STATIC)
     DO j = tdims%j_start,tdims%j_end
       DO i = tdims%i_start,tdims%i_end
-        sf_diag%lh_ssi(i,j) = lc * (e_sea(i,j) + ei_sice_sm(i,j)) + lf * ei_sice_sm(i,j)
+        Lc_full = lc - (cl_cpm - cpv_cpm) * (tstar_ssi(i,j) - tm)
+        Lf_full = lf - (ci_cpm - cl_cpm) * (tstar_ssi(i,j) - tm)
+        sf_diag%lh_ssi(i,j) = Lc_full * (e_sea(i,j) + ei_sice_sm(i,j)) +       &
+                              Lf_full * ei_sice_sm(i,j)
       END DO
     END DO
 !$OMP END DO NOWAIT

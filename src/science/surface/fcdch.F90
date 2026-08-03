@@ -42,7 +42,8 @@ SUBROUTINE fcdch (                                                             &
 )
 
 USE atm_fields_bounds_mod, ONLY: tdims
-USE planet_constants_mod,  ONLY: g, cp, vkman
+USE planet_constants_mod,  ONLY: g, cpd => cp, vkman
+USE jules_cpm_mod,         ONLY: cpv_cpm
 USE sf_flux_mod,           ONLY: sf_flux
 USE sf_resist_mod,         ONLY: sf_resist
 USE theta_field_sizes,     ONLY: t_i_length
@@ -358,6 +359,7 @@ REAL(KIND=real_jlslsm) ::                                                      &
 
 ! Derived constants for the convective gustiness calculation
 REAL(KIND=real_jlslsm) :: cnst_cndd_1a, cnst_cndd_2a
+REAL(KIND=real_jlslsm) :: cpm
 
 INTEGER(KIND=jpim), PARAMETER :: zhook_in  = 0
 INTEGER(KIND=jpim), PARAMETER :: zhook_out = 1
@@ -551,10 +553,11 @@ IF (cor_mo_iter == Improve_Initial_Guess) THEN
     ! terms. This is only calculated once and not in the iteration to improve
     ! the speed of convergence, without impacting too much on accuracy.
 
-!$OMP PARALLEL IF(surft_pts > 1) DEFAULT(NONE) PRIVATE(i, j, k, l)             &
+!$OMP PARALLEL IF(surft_pts > 1) DEFAULT(NONE) PRIVATE(i, j, k, l, cpm)        &
 !$OMP SHARED(surft_pts, surft_index, pts_index, t_i_length, db_old, db,        &
 !$OMP        db_older, chv_dim, chv, vshr, rhostar, epdt, dq, timestep,        &
-!$OMP        rhokh_can, cp, cdv, l_aggregate, can_model,indexi,indexj)
+!$OMP        rhokh_can, cpd, cdv, l_aggregate, can_model,indexi,indexj,        &
+!$OMP        q_elev,cpv_cpm)
 !$OMP DO SCHEDULE(STATIC)
     DO k = 1,surft_pts
       l = surft_index(k)
@@ -578,7 +581,8 @@ IF (cor_mo_iter == Improve_Initial_Guess) THEN
         i = indexi(k)
 
         ! Set aerodynamic resistance between canopy and soil surface
-        rhokh_can(l) = rhostar(i,j) * cp / (43.0 / SQRT(cdv(l)))
+        cpm = cpd + cpv_cpm * q_elev(l)
+        rhokh_can(l) = rhostar(i,j) * cpm / (43.0 / SQRT(cdv(l)))
       END DO
 !$OMP END DO
     END IF
@@ -632,7 +636,7 @@ IF (cor_mo_iter == Improve_Initial_Guess) THEN
 
 !$OMP PARALLEL DO IF(surft_pts > 1) DEFAULT(NONE) PRIVATE(i, j, k, l, dt)      &
 !$OMP SHARED(surft_pts, surft_index, pts_index, t_i_length, l_vegdrag,         &
-!$OMP        t_elev, tstar, g, cp, z1_tq, zdt, z0m, z0h, dtstar,               &
+!$OMP        t_elev, tstar, g, cpd, z1_tq, zdt, z0m, z0h, dtstar,               &
 !$OMP        qstemp, qstar, alpha1, dq, q_elev, db, bt_1, bq_1, resft,         &
 !$OMP        chv, chv_old, cdv, cdv_old, cdv_std, cdv_std_old,                 &
 !$OMP        v_s, v_s_old, v_s_std, v_s_std_old,                               &
@@ -646,10 +650,10 @@ IF (cor_mo_iter == Improve_Initial_Guess) THEN
         ! Calculate temperature gradient
         IF (l_vegdrag) THEN
           dt = t_elev(l) - tstar(l) +                                          &
-                    (g / cp) * (z1_tq(i,j) + zdt(l) - z0h(l))
+                    (g / cpd) * (z1_tq(i,j) + zdt(l) - z0h(l))
         ELSE
           dt = t_elev(l) - tstar(l) +                                          &
-                    (g / cp) * (z1_tq(i,j) + z0m(l) - z0h(l))
+                    (g / cpd) * (z1_tq(i,j) + z0m(l) - z0h(l))
                                                                    !P243.118
         END IF
 
@@ -972,10 +976,11 @@ ELSE     ! cor_mo_iter earlier option than Improve_Initial_Guess
     ! terms. This is only calculated once and not in the iteration to improve
     ! the speed of convergence, without impacting too much on accuracy.
 
-!$OMP PARALLEL IF(surft_pts > 1) DEFAULT(NONE) PRIVATE(i, j, k, l)             &
+!$OMP PARALLEL IF(surft_pts > 1) DEFAULT(NONE) PRIVATE(i, j, k, l, cpm)        &
 !$OMP SHARED(surft_pts, surft_index, pts_index, t_i_length, db_old, db,        &
 !$OMP        db_older, chv_dim, chv, vshr, rhostar, epdt, dq, timestep,        &
-!$OMP        rhokh_can, cp, cdv, l_aggregate, can_model, indexi, indexj)
+!$OMP        rhokh_can, cpd, cdv, l_aggregate, can_model, indexi, indexj,      &
+!$OMP        q_elev,cpv_cpm)
 !$OMP DO SCHEDULE(STATIC)
     DO k = 1,surft_pts
       l = surft_index(k)
@@ -999,7 +1004,8 @@ ELSE     ! cor_mo_iter earlier option than Improve_Initial_Guess
         i = indexi(k)
 
         ! Set aerodynamic resistance between canopy and soil surface
-        rhokh_can(l) = rhostar(i,j) * cp / (43.0 / SQRT(cdv(l)))
+        cpm = cpd + cpv_cpm * q_elev(l)
+        rhokh_can(l) = rhostar(i,j) * cpm / (43.0 / SQRT(cdv(l)))
       END DO
 !$OMP END DO
     END IF
@@ -1053,7 +1059,7 @@ ELSE     ! cor_mo_iter earlier option than Improve_Initial_Guess
 
 !$OMP PARALLEL DO IF(surft_pts > 1) DEFAULT(NONE) PRIVATE(i, j, k, l, dt)      &
 !$OMP SHARED(surft_pts, surft_index, pts_index, t_i_length, l_vegdrag,         &
-!$OMP        t_elev, tstar, g, cp, z1_tq, zdt, z0m, z0h, dtstar,               &
+!$OMP        t_elev, tstar, g, cpd, z1_tq, zdt, z0m, z0h, dtstar,               &
 !$OMP        qstemp, qstar, alpha1, dq, q_elev, db, bt_1, bq_1, resft,         &
 !$OMP        chv, chv_old, cdv, cdv_old, cdv_std, cdv_std_old,                 &
 !$OMP        v_s, v_s_old, v_s_std, v_s_std_old,                               &
@@ -1067,10 +1073,10 @@ ELSE     ! cor_mo_iter earlier option than Improve_Initial_Guess
         ! Calculate temperature gradient
         IF (l_vegdrag) THEN
           dt = t_elev(l) - tstar(l) +                                          &
-                    (g / cp) * (z1_tq(i,j) + zdt(l) - z0h(l))
+                    (g / cpd) * (z1_tq(i,j) + zdt(l) - z0h(l))
         ELSE
           dt = t_elev(l) - tstar(l) +                                          &
-                    (g / cp) * (z1_tq(i,j) + z0m(l) - z0h(l))
+                    (g / cpd) * (z1_tq(i,j) + z0m(l) - z0h(l))
                                                                    !P243.118
         END IF
 

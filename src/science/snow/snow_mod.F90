@@ -1099,6 +1099,7 @@ END IF
 IF ( stf_hf_snow_melt ) THEN
 !$OMP DO SCHEDULE(STATIC)
   DO i = 1,land_pts
+    ! lf assumes the melting occurs at 0 degrees C (the melting point).
     hf_snow_melt(i) = lf * snow_melt(i)
   END DO
 !$OMP END DO

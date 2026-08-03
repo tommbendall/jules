@@ -429,7 +429,10 @@ CASE ( jules )
           coast%tauy_ssi_ij, coast%taux_land_star,coast%tauy_land_star,        &
           coast%taux_ssi_star, coast%tauy_ssi_star,                            &
   ! OUT data required elsewhere in UM system :
-          fluxes%e_sea_ij,fluxes%h_sea_ij,taux_1,tauy_1,ice_fract_cat_use      &
+          fluxes%e_sea_ij,fluxes%h_sea_ij,taux_1,tauy_1,ice_fract_cat_use,     &
+  ! IN moisture and surface temperatures :
+          forcing%qw_1_ij,progs%tstar_surft,coast%tstar_sea_ij,                &
+          coast%tstar_sice_sicat                                               &
         )
 
   IF ( .NOT. l_correct ) THEN
@@ -447,6 +450,8 @@ CASE ( jules )
             jules_vars%dtrdz_charney_grid_1_ij,fracaero_t,fracaero_s,          &
             resfs,resft, rhokh_surft,                                          &
             fluxes%emis_surft,progs%snow_surft,dtstar_surft,                   &
+    ! IN moisture at level 1 :
+            forcing%qw_1_ij,                                                   &
     ! INOUT data :
             progs%tstar_surft,fluxes%fqw_surft,fqw_1,ftl_1,fluxes%ftl_surft,   &
             sf_diag,                                                           &
@@ -527,7 +532,9 @@ CASE ( jules )
   ! water tracers (INOUT)
           wtrac_jls%fqw_1, wtrac_jls%dfqw_imp,                                 &
   ! water tracers (OUT)
-          wtrac_jls%e_sea_ij, wtrac_jls%ei_sice_ij)
+          wtrac_jls%e_sea_ij, wtrac_jls%ei_sice_ij,                            &
+  ! moisture at level 1
+          forcing%qw_1_ij)
 
   CALL jules_griddiag_sf_implicit (                                            &
   ! IN values defining field dimensions and subset to be processed :

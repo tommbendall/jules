@@ -139,7 +139,8 @@ USE fcdch_mod,                  ONLY: fcdch
 USE gen_anthrop_heat_mod,       ONLY: generate_anthropogenic_heat
 USE heat_con_mod,               ONLY: heat_con
 USE physiol_mod,                ONLY: physiol
-USE planet_constants_mod,       ONLY: cp, vkman, r, c_virtual,epsil=>repsilon
+USE jules_cpm_mod,              ONLY: cpv_cpm
+USE planet_constants_mod,       ONLY: cpd => cp, vkman, r, c_virtual,epsil=>repsilon
 USE qsat_mod,                   ONLY: qsat, qsat_mix
 USE sf_diags_mod,               ONLY: strnewsfdiag
 USE sf_flux_mod,                ONLY: sf_flux
@@ -818,6 +819,8 @@ REAL(KIND=real_jlslsm) ::                                                      &
                              ! Liquid content of snow layers (kg/m2)
 ,ds_surft_tmp(land_pts,nsmax)
                              ! Snow layer thicknesses (m)
+REAL(KIND=real_jlslsm) ::                                                      &
+ cpm                         ! Moist heat capacity (J/kg/K)
 REAL(KIND=real_jlslsm) ::                                                      &
  lh0                         ! Latent heat for snow free surface
                              !   =LS for sea-ice, =LC otherwise
@@ -2550,14 +2553,16 @@ END IF
 IF ( .NOT. l_aggregate .AND. can_model == 4) THEN
   DO n = 1,npft
     IF ( cansnowtile(n) ) THEN
-!$OMP PARALLEL DO IF(surft_pts(n) > 1) DEFAULT(NONE) PRIVATE( k, l, j, i)      &
+!$OMP PARALLEL DO IF(surft_pts(n) > 1) DEFAULT(NONE) PRIVATE( k, l, j, i, cpm) &
 !$OMP SHARED(n, cd_surft, land_index, rhokh_can, rhostar, surft_pts,           &
-!$OMP        surft_index, t_i_length, vshr_land, cp) SCHEDULE(STATIC)
+!$OMP        surft_index, t_i_length, vshr_land, cpd, cpv_cpm, qw_1)           &
+!$OMP        SCHEDULE(STATIC)
       DO k = 1,surft_pts(n)
         l = surft_index(k,n)
         j=(land_index(l) - 1) / t_i_length + 1
         i = land_index(l) - (j-1) * t_i_length
-        rhokh_can(l,n) = rhostar(i,j) * cp /                                   &
+        cpm = cpd + cpv_cpm * qw_1(i,j)
+        rhokh_can(l,n) = rhostar(i,j) * cpm /                                  &
                      (43.0 / (SQRT(cd_surft(l,n)) * vshr_land(i,j)))
       END DO
 !$OMP END PARALLEL DO

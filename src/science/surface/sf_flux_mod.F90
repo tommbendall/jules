@@ -26,9 +26,11 @@ USE atm_fields_bounds_mod, ONLY: tdims
 USE theta_field_sizes, ONLY: t_i_length
 
 USE csigma, ONLY: sbcon
-USE planet_constants_mod, ONLY: grcp, cp
-USE jules_snow_mod, ONLY: snow_hcon
-USE jules_surface_mod, ONLY: ls, lc, lf
+USE planet_constants_mod, ONLY: grcp, cpd => cp
+USE water_constants_mod,   ONLY: tm
+USE jules_cpm_mod,         ONLY: cpv_cpm, cl_cpm, ci_cpm
+USE jules_snow_mod,        ONLY: snow_hcon
+USE jules_surface_mod,     ONLY: lc, lf
 USE jules_surface_types_mod, ONLY: urban_roof
 USE jules_vegetation_mod, ONLY: l_vegcan_soilfx
 USE jules_urban_mod, ONLY: l_moruses_storage
@@ -173,8 +175,14 @@ INTEGER ::                                                                     &
 ,l                         ! Points field index.
 
 REAL(KIND=real_jlslsm) ::                                                      &
- lh                        ! Latent heat (J/K/kg).
+ lh                        ! Latent heat (J/kg).
 
+REAL(KIND=real_jlslsm) :: cpm
+                           ! Moist specific heat capacity at constant pressure
+REAL(KIND=real_jlslsm) :: Lc_full
+                           ! Temperature-dependent latent heat of condensation
+REAL(KIND=real_jlslsm) :: Lf_full
+                           ! Temperature-dependent latent heat of fusion
 REAL(KIND=real_jlslsm) :: lambda
                            ! Attenuation factor for influence of soil
                            ! temperature
@@ -189,7 +197,7 @@ IF (lhook) CALL dr_hook(ModuleName//':'//RoutineName,zhook_in,zhook_handle)
 
 !$OMP PARALLEL                                                                 &
 !$OMP DEFAULT(SHARED)                                                          &
-!$OMP PRIVATE(l,k,lambda,lh,surf_ht_flux,i,j)
+!$OMP PRIVATE(l,k,lambda,lh,surf_ht_flux,i,j,cpm,Lc_full,Lf_full)
 
 !-----------------------------------------------------------------------
 !!  0 initialise
@@ -219,12 +227,19 @@ DO k = 1,surft_pts
              4.0 * emis_soil(l) * emis_surft(l) * sbcon *                      &
              tstar(l)**3 )
 
-  lh = lh0
+  cpm  = cpd + cpv_cpm * q_elev(l)
+  Lc_full = lc - (cl_cpm - cpv_cpm) * (tstar(l) - tm)
+  Lf_full = lf - (ci_cpm - cl_cpm)  * (tstar(l) - tm)
+
+  ! lh0 is either lc (land/sea) or ls=lc+lf (sea-ice); preserve that
+  ! distinction using temperature-dependent values...
+  ! lh will be Lc_full if lh0 == lc, or Lc_full + Lf_full if lh0 == ls
+  lh = Lc_full + (lh0 - lc) * Lf_full / lf
   IF (l_fix_neg_snow) THEN
-    ! Effective latent. resft should not be 0 if there is any snow.
-    IF (resft(l) > 0.0) lh = lc + lf * fracs(l) / resft(l)
+    ! Effective latent heat. resft should not be 0 if there is any snow.
+    IF (resft(l) > 0.0) lh = Lc_full + Lf_full * fracs(l) / resft(l)
   ELSE
-    IF (snowdepth(l) > 0.0) lh = ls
+    IF (snowdepth(l) > 0.0) lh = Lc_full + Lf_full
   END IF
 
   IF (l_vegdrag) THEN
@@ -249,9 +264,9 @@ DO k = 1,surft_pts
                           lambda * vfrac(l) * rhokh_can(l) +                   &
                           (1.0 - vfrac(l)) * ashtf(l) + canhc(l) / timestep
 
-  dtstar(l) = (radnet(l) + anthrop_heat(l) - cp * ftl_1(l) -                   &
+  dtstar(l) = (radnet(l) + anthrop_heat(l) - cpm * ftl_1(l) -                  &
                          lh * fqw_1(l) - surf_ht_flux)  /                      &
-               ( rhokh_1(l) * (cp + lh * alpha1(l) * resft(l)) +               &
+               ( rhokh_1(l) * (cpm + lh * alpha1(l) * resft(l)) +              &
                     ashtf_prime(l) )
 
   ! Correction to surface fluxes due to change in surface temperature
@@ -260,9 +275,9 @@ DO k = 1,surft_pts
                         dtstar(l) * (1.0 - sea_point)
 
   IF (l_epot_corr) THEN
-    dtstar_pot(l) = (radnet(l) + anthrop_heat(l) - cp * ftl_1(l) -             &
+    dtstar_pot(l) = (radnet(l) + anthrop_heat(l) - cpm * ftl_1(l) -            &
                          lh * epot(l) - surf_ht_flux)  /                       &
-               ( rhokh_1(l) * (cp + lh * alpha1(l)) + ashtf_prime(l) )
+               ( rhokh_1(l) * (cpm + lh * alpha1(l)) + ashtf_prime(l) )
     epot(l) = epot(l) + rhokh_1(l) * alpha1(l) * dtstar_pot(l)
   ELSE
     epot(l) = epot(l) + rhokh_1(l) * alpha1(l) * dtstar(l)
