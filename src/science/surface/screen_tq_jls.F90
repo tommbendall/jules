@@ -37,7 +37,8 @@ USE theta_field_sizes, ONLY: t_i_length, t_j_length
 USE jules_surface_mod, ONLY: ip_scrndecpl2, ip_scrndecpl3,                     &
                               z_obs_wind, z_obs_tq, iscrntdiag
 
-USE planet_constants_mod, ONLY: cp, grcp, g
+USE jules_cpm_mod,        ONLY: cpv_cpm
+USE planet_constants_mod, ONLY: cpd => cp, grcp, g
 
 USE sf_diags_mod, ONLY: strnewsfdiag
 USE missing_data_mod, ONLY: rmdi
@@ -224,6 +225,7 @@ REAL(KIND=real_jlslsm) :: lp, tx
 REAL(KIND=real_jlslsm) :: tRotational_Inv
 REAL(KIND=real_jlslsm) :: ThDot, LTrans2
 REAL(KIND=real_jlslsm) :: WeightDcl
+REAL(KIND=real_jlslsm) :: cpm       ! Moist heat capacity at grid point
 
 
 INTEGER ::                                                                     &
@@ -529,7 +531,7 @@ IF (sf_diag%st1p5 .OR. (IScrnTDiag == IP_ScrnDecpl2)                           &
 !$OMP DEFAULT(SHARED)                                                          &
 !$OMP PRIVATE( i, j, k, l, n, WaterPath, QScrn, CO2Path, CO2Scrn, lp, tx, ks,  &
 !$OMP           exks, TRadCool, tRotational_Inv, ThDot, LTrans2,               &
-!$OMP           WeightDcl, qs_surft, term_numx, term_denx)
+!$OMP           WeightDcl, qs_surft, term_numx, term_denx, cpm)
 
 !$OMP DO SCHEDULE(STATIC)
     DO j = tdims%j_start, tdims%j_end
@@ -662,7 +664,8 @@ IF (sf_diag%st1p5 .OR. (IScrnTDiag == IP_ScrnDecpl2)                           &
                 (pl0_co2_rfit - pl1_co2_rfit * tx)
 
           !               Limit on ks in case range of it is exceeded.
-          ks  = MAX(4.0 * sbcon * tstar_ssi(i,j)**3 * ks  / cp,                &
+          cpm = cpd + cpv_cpm * qw_1(i,j)
+          ks  = MAX(4.0 * sbcon * tstar_ssi(i,j)**3 * ks  / cpm,               &
                   EPSILON(ks))
           !               ks now holds K such that dT/dt = -K(T - T_surf)
 
@@ -799,7 +802,8 @@ IF (sf_diag%st1p5 .OR. (IScrnTDiag == IP_ScrnDecpl2)                           &
                   (1.0 - t_scale_co2_rfit * tx) *                              &
                   (pl0_co2_rfit - pl1_co2_rfit * tx)
 
-          ks    = MAX(4.0 * sbcon * tstar_surft(l,n)**3 * ks  / cp,            &
+          cpm = cpd + cpv_cpm * qw_1(i,j)
+          ks    = MAX(4.0 * sbcon * tstar_surft(l,n)**3 * ks  / cpm,           &
                     EPSILON(ks))
           !               ks now holds K such that dT/dt = -K(T - T_surf)
 

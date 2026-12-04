@@ -40,6 +40,8 @@ SUBROUTINE jules_land_sf_implicit (                                            &
  lw_down,sw_surft,sky,t_soil_soilt,r_gamma,alpha1,ashtf_prime_surft,           &
  dtrdz_charney_grid_1,fracaero_t,fracaero_s,resfs,resft,rhokh_surft,           &
  emis_surft,snow_surft,dtstar_surft,                                           &
+! IN moisture at level 1 :
+ qw_1,                                                                         &
 ! INOUT data :
  tstar_surft,fqw_surft,fqw_1,ftl_1,ftl_surft,sf_diag,                          &
 ! OUT Diagnostic not requiring STASH flags :
@@ -80,13 +82,15 @@ USE crop_vars_mod, ONLY: crop_vars_type
 
 USE csigma,                   ONLY: sbcon
 
-USE planet_constants_mod,     ONLY: cp
+USE planet_constants_mod,     ONLY: cpd => cp
+
+USE jules_cpm_mod,            ONLY: cpv_cpm, cl_cpm, ci_cpm
 
 USE atm_fields_bounds_mod,    ONLY: tdims, pdims
 
 USE theta_field_sizes,        ONLY: t_i_length, t_j_length
 
-USE jules_surface_mod,        ONLY: l_aggregate, l_flake_model, ls
+USE jules_surface_mod,        ONLY: l_aggregate, l_flake_model
 
 USE jules_snow_mod,           ONLY:                                            &
   nsmax, rho_snow_const, cansnowtile, l_snow_nocan_hc
@@ -104,7 +108,7 @@ USE jules_rivers_mod,         ONLY: l_rivers, lake_water_conserve_method,      &
                                     use_fqw_surft, use_elake_surft,            &
                                     i_river_vn, rivers_um_trip
 
-USE water_constants_mod,      ONLY: lc, lf, rho_ice
+USE water_constants_mod,      ONLY: lc, lf, tm, rho_ice
 
 USE solinc_data,              ONLY: l_skyview
 
@@ -247,6 +251,10 @@ REAL(KIND=real_jlslsm), INTENT(IN) :: fqw_evapsrce_wtrac(land_pts,             &
                                                n_evap_srce,nsurft,n_wtrac_jls)
                              ! Water tracer surface FQW for each
                              !     evap source for land tiles (kg/m2/s)
+
+REAL(KIND=real_jlslsm), INTENT(IN) ::                                          &
+ qw_1(tdims%i_start:tdims%i_end,tdims%j_start:tdims%j_end)
+                             ! IN Total water mixing ratio at level 1 (kg/kg).
 
 
 !--------------------------------------------------------------------
@@ -436,6 +444,8 @@ REAL(KIND=real_jlslsm) ::                                                      &
                              ! Areal heat capacity of canopy
                              ! for land tiles (J/K/m2).
 
+REAL(KIND=real_jlslsm) :: cpm, Lc_full, Lf_full, Ls_full
+
 !  Local scalars :-
 
 INTEGER ::                                                                     &
@@ -481,11 +491,12 @@ ERROR = 0
 
 !$OMP PARALLEL                                                                 &
 !$OMP DEFAULT(NONE)                                                            &
-!$OMP PRIVATE(l,n,j,i,k)                                                       &
+!$OMP PRIVATE(l,n,j,i,k,cpm,Lc_full,Lf_full,Ls_full)                           &
 !$OMP SHARED(tdims,nsurft,surft_pts,surft_index,                               &
 !$OMP        ftl_surft,nsoilt,land_pts,t_soil_soilt,                           &
-!$OMP        tstar_surft_old,tstar_surft,dtstar_surft,cp,error,tile_frac,      &
-!$OMP        non_lake_frac,lake,l_flake_model,l_aggregate)
+!$OMP        tstar_surft_old,tstar_surft,dtstar_surft,error,tile_frac,         &
+!$OMP        non_lake_frac,lake,l_flake_model,l_aggregate,land_index,          &
+!$OMP        qw_1,cpd,cpv_cpm,cl_cpm,ci_cpm,t_i_length)
 
 !-----------------------------------------------------------------------
 ! 6.1 Convert FTL to sensible heat flux in Watts per square metre.
@@ -495,7 +506,10 @@ DO n = 1,nsurft
 !$OMP DO SCHEDULE(STATIC)
   DO k = 1,surft_pts(n)
     l = surft_index(k,n)
-    ftl_surft(l,n) = cp * ftl_surft(l,n)
+    j = (land_index(l) - 1) / t_i_length + 1
+    i = land_index(l) - (j - 1) * t_i_length
+    cpm = cpd + cpv_cpm * qw_1(i,j)
+    ftl_surft(l,n) = cpm * ftl_surft(l,n)
   END DO
 !$OMP END DO NOWAIT
 END DO
@@ -572,7 +586,7 @@ CALL sf_evap (                                                                 &
   ashtf_prime_surft,canopy,dtrdz_charney_grid_1,flake,fracaero_t,fracaero_s,   &
   snow_surft,resfs,resft,rhokh_surft,tile_frac,non_irrig_frac,                 &
   smc_soilt,wt_ext_surft,                                                      &
-  timestep,r_gamma,fqw_1,fqw_surft,ftl_1,ftl_surft,tstar_surft,                &
+  timestep,r_gamma,fqw_1,fqw_surft,ftl_1,ftl_surft,tstar_surft,qw_1,           &
   ecan,ecan_surft,elake_surft,esoil_soilt,esoil_surft,ei_surft,ext_soilt,      &
   sf_diag, non_lake_frac,                                                      &
   ! crop_vars_mod (IN)
@@ -622,7 +636,7 @@ DO n = 1,nsurft
     fracaero_s(:,n),resft(:,n),rhokh_surft(:,n),tile_frac(:,n),                &
     timestep,r_gamma, ei_surft(:,n),fqw_1,ftl_1,fqw_surft(:,n),ftl_surft(:,n), &
     tstar_surft(:,n),snow_surft(:,n),snowdep_surft(:,n),                       &
-    melt_surft(:,n),snowinc_surft(:,n)                                         &
+    melt_surft(:,n),snowinc_surft(:,n),qw_1                                    &
     )
 
   !-----------------------------------------------------------------------
@@ -652,7 +666,7 @@ DO n = 1,nsurft
       timestep,r_gamma,                                                        &
       ei_surft(:,n),fqw_1,ftl_1,fqw_surft(:,n),ftl_surft(:,n),                 &
       tstar_surft(:,n),lake_ice_mass,lake_ice_mass / rho_snow_const,           &
-      melt_ice_surft(:,n),snowinc_flake(:,n)                                   &
+      melt_ice_surft(:,n),snowinc_flake(:,n),qw_1                              &
         )
   END IF
 
@@ -686,6 +700,7 @@ IF (sf_diag%smlt) THEN
 !$OMP DO SCHEDULE(STATIC)
   DO j = tdims%j_start,tdims%j_end
     DO i = tdims%i_start,tdims%i_end
+      ! lf assumes the melting occurs at 0 degrees C (the melting point).
       sf_diag%snomlt_surf_htf(i,j) = lf * snowmelt(i,j)
     END DO
   END DO
@@ -847,16 +862,19 @@ DO n = 1,nsurft
     canhc_surf(l) = canhc_surft(l,n)
     IF ( ( .NOT. cansnowtile(n)) .AND. l_snow_nocan_hc .AND.                   &
          (nsmax > 0) .AND. (nsnow_surft(l,n) > 0) ) canhc_surf(l) = 0.0
+    Lc_full = lc - (cl_cpm - cpv_cpm) * (tstar_surft(l,n) - tm)
+    Lf_full = lf - (ci_cpm - cl_cpm) * (tstar_surft(l,n) - tm)
+    Ls_full = Lc_full + Lf_full
     fqw_surft(l,n) = ecan_surft(l,n) + esoil_surft(l,n) +                      &
                      elake_surft(l,n) + ei_surft(l,n)
-    le_surft(l,n) = lc * ecan_surft(l,n) + lc * esoil_surft(l,n) +             &
-                   lc * elake_surft(l,n) + ls * ei_surft(l,n)
+    le_surft(l,n) = Lc_full * ecan_surft(l,n) + Lc_full * esoil_surft(l,n) +   &
+                    Lc_full * elake_surft(l,n) + Ls_full * ei_surft(l,n)
     surf_ht_store_surft(l,n) = (canhc_surf(l) / timestep) *                    &
                          (tstar_surft(l,n) - tstar_surft_old(l,n))
     surf_htf_surft(l,n) = radnet_surft(l,n) + anthrop_heat_surft(l,n) -        &
                         ftl_surft(l,n) -                                       &
                         le_surft(l,n) -                                        &
-                        lf * (melt_surft(l,n) + melt_ice_surft(l,n)) -         &
+                        Lf_full * (melt_surft(l,n) + melt_ice_surft(l,n)) -    &
                         surf_ht_store_surft(l,n)
     ! separate out the lake heat flux for FLake
     ! and replace the snow-melt (NSMAX=0 only) and ice-melt heat fluxes
@@ -866,10 +884,10 @@ DO n = 1,nsurft
         .AND. (n == lake       ) ) THEN
       IF (nsmax == 0) THEN
         surf_ht_flux_lake_ij(i,j) = surf_htf_surft(l,n)                        &
-                      + lf * (melt_surft(l,n) + melt_ice_surft(l,n))
+                      + Lf_full * (melt_surft(l,n) + melt_ice_surft(l,n))
       ELSE
         surf_ht_flux_lake_ij(i,j) = surf_htf_surft(l,n)                        &
-                      + lf * melt_ice_surft(l,n)
+                      + Lf_full * melt_ice_surft(l,n)
       END IF
     ELSE
       surf_ht_flux_land(i,j) = surf_ht_flux_land(i,j)                          &

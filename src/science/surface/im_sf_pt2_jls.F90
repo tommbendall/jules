@@ -34,6 +34,7 @@ SUBROUTINE im_sf_pt2 (                                                         &
 ,tauy_land,tauy_land_star,tauy_ssi,tauy_ssi_star                               &
 ,fqw_surft,epot_surft,ftl_surft,fqw_ice,ftl_ice,e_sea,h_sea                    &
 ,l_correct                                                                     &
+,qw_1,tstar_surft,tstar_sea,tstar_sice                                         &
 )
 
 #if defined(UM_JULES)
@@ -43,9 +44,10 @@ USE model_domain_mod, ONLY: model_type, mt_single_column, mt_lfric
 USE atm_fields_bounds_mod, ONLY: tdims, pdims, udims, vdims, udims_s, vdims_s
 USE theta_field_sizes, ONLY: t_i_length
 
-USE planet_constants_mod, ONLY: cp
-USE water_constants_mod, ONLY: lc
-USE jules_surface_mod, ONLY: ls, l_epot_corr
+USE planet_constants_mod, ONLY: cpd => cp
+USE jules_cpm_mod,        ONLY: cpv_cpm, cl_cpm, ci_cpm
+USE water_constants_mod, ONLY: lc, lf, tm
+USE jules_surface_mod, ONLY: l_epot_corr
 USE jules_sea_seaice_mod, ONLY: l_use_dtstar_sea, beta_evap
 USE jules_science_fixes_mod, ONLY: l_dtcanfix
 
@@ -177,6 +179,17 @@ REAL(KIND=real_jlslsm) ::                                                      &
                              ! IN Land fraction on V grid.
 
 
+REAL(KIND=real_jlslsm), INTENT(IN) ::                                          &
+ qw_1(tdims%i_start:tdims%i_end,tdims%j_start:tdims%j_end)                     &
+                             ! IN Total water mixing ratio at level 1 (kg/kg)
+,tstar_surft(land_pts,nsurft)                                                  &
+                             ! IN Surface temperature for land tiles (K)
+,tstar_sea(tdims%i_start:tdims%i_end,tdims%j_start:tdims%j_end)                &
+                             ! IN Surface temperature for open sea (K)
+,tstar_sice(tdims%i_start:tdims%i_end,tdims%j_start:tdims%j_end,nice_use)
+                             ! IN Surface temperature for sea-ice categories (K)
+
+
 REAL(KIND=real_jlslsm) ::                                                      &
  fqw_gb(tdims%i_start:tdims%i_end,tdims%j_start:tdims%j_end)                   &
                              ! INOUT Grid-box value of QW flux at
@@ -286,6 +299,8 @@ REAL(KIND=real_jlslsm) ::                                                      &
 ,gamma1                                                                        &
 ,gamma2
 
+REAL(KIND=real_jlslsm) :: cpm, Lc_full, Lf_full, Ls_full
+
 INTEGER(KIND=jpim), PARAMETER :: zhook_in  = 0
 INTEGER(KIND=jpim), PARAMETER :: zhook_out = 1
 REAL(KIND=jprb)               :: zhook_handle
@@ -307,7 +322,7 @@ END IF
 
 !$OMP PARALLEL                                                                 &
 !$OMP DEFAULT(SHARED)                                                          &
-!$OMP PRIVATE(j,i,gamma1,gamma2,n,k,l,lat_ht,ftl_old)
+!$OMP PRIVATE(j,i,gamma1,gamma2,n,k,l,lat_ht,ftl_old,cpm,Lc_full,Lf_full,Ls_full)
 
 DO n = 1, nsurft
 !$OMP DO SCHEDULE(STATIC)
@@ -466,11 +481,15 @@ IF ( .NOT. l_correct ) THEN
       l = surft_index(k,n)
       j=(land_index(l) - 1) / t_i_length + 1
       i = land_index(l) - (j-1) * t_i_length
-      lat_ht = lc
-      IF (snow_surft(l,n) >  0.0) lat_ht = ls
+      Lc_full = lc - (cl_cpm - cpv_cpm) * (tstar_surft(l,n) - tm)
+      Lf_full = lf - (ci_cpm - cl_cpm)  * (tstar_surft(l,n) - tm)
+      Ls_full = Lc_full + Lf_full
+      cpm = cpd + cpv_cpm * qw_1(i,j)
+      lat_ht  = Lc_full
+      IF (snow_surft(l,n) >  0.0) lat_ht = Ls_full
 
       rhokpm(l,n) = rhokh_1(l,n) / ( ashtf_prime_surft(l,n) +                  &
-               rhokh_1(l,n) * (lat_ht * alpha1(l,n) * resft(l,n) + cp) )
+               rhokh_1(l,n) * (lat_ht * alpha1(l,n) * resft(l,n) + cpm) )
 
       apart(i,j,1) = apart(i,j,1) - tile_frac(l,n) *                           &
                r_gamma * rhokpm(l,n) *                                         &
@@ -481,10 +500,10 @@ IF ( .NOT. l_correct ) THEN
                lat_ht * resft(l,n) * rhokh_1(l,n)
       bpart(i,j,1) = bpart(i,j,1) + tile_frac(l,n) *                           &
                r_gamma * resft(l,n) * rhokpm(l,n) *                            &
-               cp * rhokh_1(l,n) * alpha1(l,n)
+               cpm * rhokh_1(l,n) * alpha1(l,n)
       bpart(i,j,2) = bpart(i,j,2) - tile_frac(l,n) *                           &
                r_gamma * resft(l,n) * rhokpm(l,n) *                            &
-               ( cp * rhokh_1(l,n) + ashtf_prime_surft(l,n) )
+               ( cpm * rhokh_1(l,n) + ashtf_prime_surft(l,n) )
     END DO
 !$OMP END DO
   END DO
@@ -494,53 +513,57 @@ IF ( .NOT. l_correct ) THEN
   DO j = tdims%j_start,tdims%j_end
     DO i = tdims%i_start,tdims%i_end
       IF ( flandg(i,j) < 1.0 ) THEN
+        Lc_full = lc - (cl_cpm - cpv_cpm) * (tstar_sea(i,j) - tm)
+        Lf_full = lf - (ci_cpm - cl_cpm)  * (tstar_sea(i,j) - tm)
+        Ls_full = Lc_full + Lf_full
+        cpm  = cpd + cpv_cpm * qw_1(i,j)
         IF (l_use_dtstar_sea) THEN
           IF (nice_use > 1) THEN
             ! Include leads.
             rhokpm_sea(i,j) = rhokh1_sea(i,j) / ( ashtf_prime_sea(i,j)         &
-                    + rhokh1_sea(i,j) * (ls * alpha1_sea(i,j) * beta_evap + cp) )
+                    + rhokh1_sea(i,j) * (Ls_full * alpha1_sea(i,j) * beta_evap + cpm) )
 
             apart(i,j,1) = apart(i,j,1)                                        &
             - r_gamma * (1.0 - flandg(i,j)) * (1.0 - ice_fract(i,j))           &
             * rhokpm_sea(i,j) *                                                &
-            ( lc * beta_evap * rhokh1_sea(i,j) * alpha1_sea(i,j) +             &
+            ( Lc_full * beta_evap * rhokh1_sea(i,j) * alpha1_sea(i,j) +        &
             ashtf_prime_sea(i,j) )
 
             apart(i,j,2) = apart(i,j,2)                                        &
             + r_gamma * (1.0 - flandg(i,j)) * (1.0 - ice_fract(i,j))           &
-            * rhokpm_sea(i,j) * lc * beta_evap  * rhokh1_sea(i,j)
+            * rhokpm_sea(i,j) * Lc_full * beta_evap  * rhokh1_sea(i,j)
 
             bpart(i,j,1) = bpart(i,j,1)                                        &
             + r_gamma * (1.0 - flandg(i,j)) * (1.0 - ice_fract(i,j))           &
-            *beta_evap * rhokpm_sea(i,j) * cp * rhokh1_sea(i,j) * alpha1_sea(i,j)
+            *beta_evap * rhokpm_sea(i,j) * cpm * rhokh1_sea(i,j) * alpha1_sea(i,j)
 
             bpart(i,j,2) = bpart(i,j,2)                                        &
             - r_gamma * (1.0 - flandg(i,j)) * (1.0 - ice_fract(i,j))           &
             * beta_evap * rhokpm_sea(i,j) *                                    &
-            ( cp * rhokh1_sea(i,j) + ashtf_prime_sea(i,j) )
+            ( cpm * rhokh1_sea(i,j) + ashtf_prime_sea(i,j) )
           ELSE
             ! Do not include leads - use original scheme.
             rhokpm_sea(i,j) = rhokh1_sice(i,j,1) / ( ashtf_prime_sea(i,j)      &
-                    + rhokh1_sice(i,j,1) * (ls * alpha1_sea(i,j) * beta_evap + cp) )
+                    + rhokh1_sice(i,j,1) * (Ls_full * alpha1_sea(i,j) * beta_evap + cpm) )
 
             apart(i,j,1) = apart(i,j,1)                                        &
             - r_gamma * (1.0 - flandg(i,j)) * (1.0 - ice_fract(i,j))           &
             * rhokpm_sea(i,j) *                                                &
-            ( lc * beta_evap * rhokh1_sice(i,j,1) * alpha1_sea(i,j) +          &
+            ( Lc_full * beta_evap * rhokh1_sice(i,j,1) * alpha1_sea(i,j) +     &
             ashtf_prime_sea(i,j) )
 
             apart(i,j,2) = apart(i,j,2)                                        &
             + r_gamma * (1.0 - flandg(i,j)) * (1.0 - ice_fract(i,j))           &
-            * rhokpm_sea(i,j) * lc * beta_evap  * rhokh1_sice(i,j,1)
+            * rhokpm_sea(i,j) * Lc_full * beta_evap  * rhokh1_sice(i,j,1)
 
             bpart(i,j,1) = bpart(i,j,1)                                        &
             + r_gamma * (1.0 - flandg(i,j)) * (1.0 - ice_fract(i,j))           &
-            *beta_evap * rhokpm_sea(i,j) * cp * rhokh1_sice(i,j,1) * alpha1_sea(i,j)
+            *beta_evap * rhokpm_sea(i,j) * cpm * rhokh1_sice(i,j,1) * alpha1_sea(i,j)
 
             bpart(i,j,2) = bpart(i,j,2)                                        &
             - r_gamma * (1.0 - flandg(i,j)) * (1.0 - ice_fract(i,j))           &
             * beta_evap * rhokpm_sea(i,j) *                                    &
-            ( cp * rhokh1_sice(i,j,1) + ashtf_prime_sea(i,j) )
+            ( cpm * rhokh1_sice(i,j,1) + ashtf_prime_sea(i,j) )
           END IF
         ELSE
           IF (nice_use > 1) THEN
@@ -577,27 +600,31 @@ IF ( .NOT. l_correct ) THEN
       DO i = tdims%i_start,tdims%i_end
 
         IF ( flandg(i,j) < 1.0 .AND. ice_fract_cat(i,j,n) >  0.0 ) THEN
+          Lc_full = lc - (cl_cpm - cpv_cpm) * (tstar_sice(i,j,n) - tm)
+          Lf_full = lf - (ci_cpm - cl_cpm)  * (tstar_sice(i,j,n) - tm)
+          Ls_full = Lc_full + Lf_full
+          cpm = cpd + cpv_cpm * qw_1(i,j)
 
           rhokpm_sice(i,j,n) = rhokh1_sice(i,j,n) / ( ashtf_prime(i,j,n)       &
-                 + rhokh1_sice(i,j,n) * (ls * alpha1_sice(i,j,n) + cp) )
+                 + rhokh1_sice(i,j,n) * (Ls_full * alpha1_sice(i,j,n) + cpm) )
 
           apart(i,j,1) = apart(i,j,1)                                          &
           - r_gamma * (1.0 - flandg(i,j)) * ice_fract_cat(i,j,n)               &
           * rhokpm_sice(i,j,n) *                                               &
-          ( ls * rhokh1_sice(i,j,n) * alpha1_sice(i,j,n) + ashtf_prime(i,j,n) )
+          ( Ls_full * rhokh1_sice(i,j,n) * alpha1_sice(i,j,n) + ashtf_prime(i,j,n) )
 
           apart(i,j,2) = apart(i,j,2)                                          &
           + r_gamma * (1.0 - flandg(i,j)) *ice_fract_cat(i,j,n)                &
-          * rhokpm_sice(i,j,n) * ls * rhokh1_sice(i,j,n)
+          * rhokpm_sice(i,j,n) * Ls_full * rhokh1_sice(i,j,n)
 
           bpart(i,j,1) = bpart(i,j,1)                                          &
           + r_gamma * ice_fract_cat(i,j,n) * ( 1.0 - flandg(i,j) )             &
-          * rhokpm_sice(i,j,n) *cp * rhokh1_sice(i,j,n) * alpha1_sice(i,j,n)
+          * rhokpm_sice(i,j,n) *cpm * rhokh1_sice(i,j,n) * alpha1_sice(i,j,n)
 
           bpart(i,j,2) = bpart(i,j,2)                                          &
          - r_gamma * ice_fract_cat(i,j,n) * ( 1.0 - flandg(i,j) )              &
          * rhokpm_sice(i,j,n) *                                                &
-         ( cp * rhokh1_sice(i,j,n) + ashtf_prime(i,j,n) )
+         ( cpm * rhokh1_sice(i,j,n) + ashtf_prime(i,j,n) )
 
         END IF
       END DO
@@ -662,8 +689,12 @@ IF ( .NOT. l_correct ) THEN
       l = surft_index(k,n)
       j=(land_index(l) - 1) / t_i_length + 1
       i = land_index(l) - (j-1) * t_i_length
-      lat_ht = lc
-      IF (snow_surft(l,n) >  0.0) lat_ht = ls
+      Lc_full = lc - (cl_cpm - cpv_cpm) * (tstar_surft(l,n) - tm)
+      Lf_full = lf - (ci_cpm - cl_cpm)  * (tstar_surft(l,n) - tm)
+      Ls_full = Lc_full + Lf_full
+      cpm = cpd + cpv_cpm * qw_1(i,j)
+      lat_ht  = Lc_full
+      IF (snow_surft(l,n) >  0.0) lat_ht = Ls_full
 
       ftl_surft(l,n) = ftl_surft(l,n) -                                        &
                r_gamma * rhokpm(l,n) *                                         &
@@ -676,10 +707,10 @@ IF ( .NOT. l_correct ) THEN
 
       fqw_surft(l,n) = fqw_surft(l,n) +                                        &
                r_gamma * resft(l,n) * rhokpm(l,n) *                            &
-               cp * rhokh_1(l,n) * alpha1(l,n) *                               &
+               cpm * rhokh_1(l,n) * alpha1(l,n) *                              &
          ( dtl1_1(i,j) - ctctq1(i,j) * ftl_gb(i,j) ) -                         &
                r_gamma * resft(l,n) * rhokpm(l,n) *                            &
-               ( cp * rhokh_1(l,n) + ashtf_prime_surft(l,n) ) *                &
+               ( cpm * rhokh_1(l,n) + ashtf_prime_surft(l,n) ) *               &
          ( dqw1_1(i,j) - ctctq1(i,j) * fqw_gb(i,j) )
 
       IF (l_epot_corr) THEN
@@ -697,22 +728,22 @@ IF ( .NOT. l_correct ) THEN
         !       Use the corrected version, removing a spurious factor of cp
         !       in the numerator.
         dtstar_surft(l,n) = dtstar_surft(l,n) + r_gamma *                      &
-               ( cp * rhokh_1(l,n) *                                           &
+               ( cpm * rhokh_1(l,n) *                                          &
                  ( dtl1_1(i,j) - ctctq1(i,j) * ftl_gb(i,j) ) +                 &
                  lat_ht * resft(l,n) * rhokh_1(l,n) *                          &
                  ( dqw1_1(i,j) - ctctq1(i,j) * fqw_gb(i,j) ) ) /               &
                ( rhokh_1(l,n) *                                                &
-                 ( cp + lat_ht * resft(l,n) * alpha1(l,n) ) +                  &
+                 ( cpm + lat_ht * resft(l,n) * alpha1(l,n) ) +                 &
                  ashtf_prime_surft(l,n) )
       ELSE
         !       Use the original incorrect version.
         dtstar_surft(l,n) = dtstar_surft(l,n) + r_gamma *                      &
-               ( cp * rhokh_1(l,n) *                                           &
+               ( cpm * rhokh_1(l,n) *                                          &
                  ( dtl1_1(i,j) - ctctq1(i,j) * ftl_gb(i,j) ) +                 &
                  lat_ht * resft(l,n) * rhokh_1(l,n) *                          &
                  ( dqw1_1(i,j) - ctctq1(i,j) * fqw_gb(i,j) ) ) /               &
-               ( cp * rhokh_1(l,n) *                                           &
-                 ( cp + lat_ht * resft(l,n) * alpha1(l,n) ) +                  &
+               ( cpm * rhokh_1(l,n) *                                          &
+                 ( cpm + lat_ht * resft(l,n) * alpha1(l,n) ) +                 &
                  ashtf_prime_surft(l,n) )
       END IF
 
@@ -727,22 +758,26 @@ IF ( .NOT. l_correct ) THEN
       DO i = tdims%i_start,tdims%i_end
 
         IF (flandg(i,j) <  1.0 .AND. ice_fract_cat(i,j,n) >  0.0) THEN
+          Lc_full = lc - (cl_cpm - cpv_cpm) * (tstar_sice(i,j,n) - tm)
+          Lf_full = lf - (ci_cpm - cl_cpm)  * (tstar_sice(i,j,n) - tm)
+          Ls_full = Lc_full + Lf_full
+          cpm = cpd + cpv_cpm * qw_1(i,j)
 
           ftl_ice(i,j,n) = ftl_ice(i,j,n) -                                    &
                r_gamma * rhokpm_sice(i,j,n) *                                  &
-              ( ls * rhokh1_sice(i,j,n) * alpha1_sice(i,j,n) +                 &
+              ( Ls_full * rhokh1_sice(i,j,n) * alpha1_sice(i,j,n) +            &
                        ashtf_prime(i,j,n) ) *                                  &
               ( dtl1_1(i,j) - ctctq1(i,j) * ftl_gb(i,j) ) +                    &
                        r_gamma * rhokpm_sice(i,j,n) *                          &
-                       ls * rhokh1_sice(i,j,n) *                               &
+                       Ls_full * rhokh1_sice(i,j,n) *                          &
               ( dqw1_1(i,j) - ctctq1(i,j) * fqw_gb(i,j) )
 
           fqw_ice(i,j,n) = fqw_ice(i,j,n) +                                    &
                r_gamma * rhokpm_sice(i,j,n) *                                  &
-               cp * rhokh1_sice(i,j,n) * alpha1_sice(i,j,n) *                  &
+               cpm * rhokh1_sice(i,j,n) * alpha1_sice(i,j,n) *                 &
               ( dtl1_1(i,j) - ctctq1(i,j) * ftl_gb(i,j) ) -                    &
                    r_gamma  * rhokpm_sice(i,j,n) *                             &
-              ( cp * rhokh1_sice(i,j,n) + ashtf_prime(i,j,n) ) *               &
+              ( cpm * rhokh1_sice(i,j,n) + ashtf_prime(i,j,n) ) *              &
               ( dqw1_1(i,j) - ctctq1(i,j) * fqw_gb(i,j) )
 
           ! Calculate total sea ice fluxes
@@ -755,22 +790,22 @@ IF ( .NOT. l_correct ) THEN
             !         Use the corrected version, removing a spurious factor of cp
             !         in the numerator.
             dtstar_sice(i,j,n) = dtstar_sice(i,j,n) + r_gamma *                &
-                    ( cp * rhokh1_sice(i,j,n) *                                &
+                    ( cpm * rhokh1_sice(i,j,n) *                               &
                     ( dtl1_1(i,j) - ctctq1(i,j) * ftl_gb(i,j) ) +              &
-                       ls * rhokh1_sice(i,j,n) *                               &
+                       Ls_full * rhokh1_sice(i,j,n) *                          &
                     ( dqw1_1(i,j) - ctctq1(i,j) * fqw_gb(i,j) ) ) /            &
                     ( rhokh1_sice(i,j,n) *                                     &
-                    ( cp + ls * alpha1_sice(i,j,n) ) +                         &
+                    ( cpm + Ls_full * alpha1_sice(i,j,n) ) +                   &
                        ashtf_prime(i,j,n) )
           ELSE
             !         Use the original incorrect version.
             dtstar_sice(i,j,n) = dtstar_sice(i,j,n) + r_gamma *                &
-                    ( cp * rhokh1_sice(i,j,n) *                                &
+                    ( cpm * rhokh1_sice(i,j,n) *                               &
                     ( dtl1_1(i,j) - ctctq1(i,j) * ftl_gb(i,j) ) +              &
-                       ls * rhokh1_sice(i,j,n) *                               &
+                       Ls_full * rhokh1_sice(i,j,n) *                          &
                     ( dqw1_1(i,j) - ctctq1(i,j) * fqw_gb(i,j) ) ) /            &
-                    ( cp * rhokh1_sice(i,j,n) *                                &
-                    ( cp + ls * alpha1_sice(i,j,n) ) +                         &
+                    ( cpm * rhokh1_sice(i,j,n) *                               &
+                    ( cpm + Ls_full * alpha1_sice(i,j,n) ) +                   &
                        ashtf_prime(i,j,n) )
           END IF
 
@@ -790,6 +825,8 @@ IF ( .NOT. l_correct ) THEN
       e_sea(i,j) = 0.0
 
       IF (flandg(i,j) <  1.0 .AND. (1.0 - ice_fract(i,j)) /= 0.0 ) THEN
+        Lc_full = lc - (cl_cpm - cpv_cpm) * (tstar_sea(i,j) - tm)
+        cpm = cpd + cpv_cpm * qw_1(i,j)
         h_sea(i,j) = ( (ftl_gb(i,j)                                            &
                       - ftl_land(i,j) * flandg(i,j)) / (1.0 - flandg(i,j))     &
                       - ftl_sice(i,j) * ice_fract(i,j) ) /                     &
@@ -803,21 +840,21 @@ IF ( .NOT. l_correct ) THEN
         IF (l_use_dtstar_sea) THEN
           IF (nice_use > 1) THEN
             dtstar_sea(i,j) = dtstar_sea(i,j) + r_gamma *                      &
-                    ( cp * rhokh1_sea(i,j) *                                   &
+                    ( cpm * rhokh1_sea(i,j) *                                  &
                     ( dtl1_1(i,j) - ctctq1(i,j) * ftl_gb(i,j) ) +              &
-                       lc * rhokh1_sea(i,j) *                                  &
+                       Lc_full * rhokh1_sea(i,j) *                             &
                     ( dqw1_1(i,j) - ctctq1(i,j) * fqw_gb(i,j) ) ) /            &
                     ( rhokh1_sea(i,j) *                                        &
-                    ( cp + lc * alpha1_sea(i,j) ) +                            &
+                    ( cpm + Lc_full * alpha1_sea(i,j) ) +                      &
                        ashtf_prime_sea(i,j) )
           ELSE
             dtstar_sea(i,j) = dtstar_sea(i,j) + r_gamma *                      &
-                    ( cp * rhokh1_sice(i,j,1) *                                &
+                    ( cpm * rhokh1_sice(i,j,1) *                               &
                     ( dtl1_1(i,j) - ctctq1(i,j) * ftl_gb(i,j) ) +              &
-                       lc * rhokh1_sice(i,j,1) *                               &
+                       Lc_full * rhokh1_sice(i,j,1) *                          &
                     ( dqw1_1(i,j) - ctctq1(i,j) * fqw_gb(i,j) ) ) /            &
                     ( rhokh1_sice(i,j,1) *                                     &
-                    ( cp + lc * alpha1_sea(i,j) ) +                            &
+                    ( cpm + Lc_full * alpha1_sea(i,j) ) +                      &
                        ashtf_prime_sea(i,j) )
           END IF
         END IF

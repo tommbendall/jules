@@ -378,6 +378,7 @@ DO k = 1,surft_pts
 
   !---------------------------------------------------------------------------
   ! Add melt to snow surface heat flux, unless using the snow canopy model
+  ! lf assumes the melting occurs at 0 degrees C (the melting point).
   !---------------------------------------------------------------------------
   IF ( .NOT. cansnowtile ) g_snow_surf = g_snow_surf + lf * melt_surft(i)
 
@@ -439,6 +440,8 @@ DO k = 1,surft_pts
          (i_basal_melting_opt == ip_basal_melting_diag_0) ) ) THEN
       IF ( tsoilw > tm ) THEN
 
+        ! In the basal melting calculations below, lf assumes the melting
+        ! occurs at 0 degrees C (the melting point).
         smclf = rho_water * dzsoilw * smvcst1_soilt(i) * sthf1_soilt(i)
 
         tile_frac_lake_adj = 0.0
@@ -632,6 +635,7 @@ DO k = 1,surft_pts
       coldsnow = csnow(i,n) * (tm - tsnow(i,n))
       IF ( coldsnow < 0.0 ) THEN
         tsnow(i,n) = tm
+        ! lf assumes the melting occurs at 0 degrees C (the melting point).
         dsice = -coldsnow / lf
         IF ( dsice > sice(i,n) ) dsice = sice(i,n)
         ds(i,n)   = ( 1.0 - dsice / sice(i,n) ) * ds(i,n)
@@ -784,6 +788,7 @@ DO k = 1,surft_pts
       coldsnow = csnow(i,n) * (tm - tsnow(i,n))
       IF (coldsnow > 0.0) THEN
         ! Liquid can freeze
+        ! lf assumes the freezing occurs at 0 degrees C (the melting point).
         dsice      = MIN(sliq(i,n), coldsnow / lf)
 
         ! Update water tracers first so the ratio calculation can use sliq

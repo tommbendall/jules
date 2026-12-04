@@ -88,7 +88,8 @@ USE sfl_int_mod,             ONLY: sfl_int
 USE stdev1_mod,              ONLY: stdev1
 USE theta_field_sizes,       ONLY: t_i_length,t_j_length
 USE timestep_mod,            ONLY: timestep
-USE water_constants_mod,     ONLY: lc, rhosea, tm
+USE jules_cpm_mod,           ONLY: cpv_cpm, cl_cpm, ci_cpm
+USE water_constants_mod,     ONLY: lc, lf, rhosea, tm
 
 USE jules_surface_mod, ONLY: on, off, i_modiscopt, cor_mo_iter,                &
                               iscrntdiag, ls,                                  &
@@ -420,8 +421,14 @@ REAL(KIND=real_jlslsm) ::                                                      &
                              ! qsat(TL_1,PSTAR)
 ,rhokm_ssi_nohalo(tdims%i_start:tdims%i_end,tdims%j_start:tdims%j_end)         &
                              ! like RHOKM_SSI, but with no halo
-,lh0                         ! Latent heat for snow free surface
+,lh0                                                                           &
+                             ! Latent heat for snow free surface
                              !   =LS for sea-ice, =LC otherwise
+,Lc_full                                                                       &
+                             ! Temperature-dependent condensation latent heat
+,Lf_full                                                                       &
+                             ! Temperature-dependent fusion latent heat
+,Ls_full                     ! Temperature-dependent sublimation latent heat
 
 !  Workspace for sea and sea-ice leads
 REAL(KIND=real_jlslsm) ::                                                      &
@@ -1082,12 +1089,13 @@ IF (l_accurate_rho) THEN
 END IF ! l_accurate_rho
 
 
-!$OMP PARALLEL DEFAULT(NONE) PRIVATE(i,j,n, d_t)                               &
+!$OMP PARALLEL DEFAULT(NONE) PRIVATE(i,j,n, d_t, Lc_full, Lf_full, Ls_full)    &
 !$OMP SHARED(t_i_length, t_j_length, tdims, nice_use,                          &
 !$OMP        dzssi, hcons_sea, kappa_seasurf, canhc_sea, hcap_sea, ashtf_sea,  &
 !$OMP        ashtf, k_sice, dzdummy, alpha1_sea, alpha1_sice,                  &
 !$OMP        tstar_sea, tl_1, qstar_sea, qs1, epsil,                           &
-!$OMP        c_virtual, r, tstar_sice_cat, qstar_ice_cat, qstar_ice)
+!$OMP        c_virtual, r, tstar_sice_cat, qstar_ice_cat, qstar_ice,           &
+!$OMP        cpv_cpm, cl_cpm, ci_cpm)
 
 ! Set up thermal properties for sea and sea-ice and initialise dQsat/dt to zero
 !$OMP DO SCHEDULE(STATIC)
@@ -1124,14 +1132,17 @@ END DO
 DO j = tdims%j_start,tdims%j_end
   DO i = tdims%i_start,tdims%i_end
     d_t = tstar_sea(i,j) - tl_1(i,j)
+    Lc_full = lc - (cl_cpm - cpv_cpm) * (tl_1(i,j) - tm)
+    Lf_full = lf - (ci_cpm - cl_cpm)  * (tl_1(i,j) - tm)
+    Ls_full = Lc_full + Lf_full
     IF (d_t > 0.05 .OR. d_t < -0.05) THEN
       alpha1_sea(i,j) = (qstar_sea(i,j) - qs1(i,j)) / d_t
     ELSE IF (tl_1(i,j) > tm) THEN
-      alpha1_sea(i,j) = epsil * lc * qs1(i,j) *                                &
+      alpha1_sea(i,j) = epsil * Lc_full * qs1(i,j) *                           &
                   (1.0 + c_virtual * qs1(i,j)) /                               &
                   ( r * tl_1(i,j) * tl_1(i,j))
     ELSE
-      alpha1_sea(i,j) = epsil * ls * qs1(i,j) *                                &
+      alpha1_sea(i,j) = epsil * Ls_full * qs1(i,j) *                           &
                   (1.0 + c_virtual * qs1(i,j)) /                               &
                   ( r * tl_1(i,j) * tl_1(i,j))
     END IF
@@ -1145,15 +1156,18 @@ IF (nice_use >  1) THEN
 !$OMP DO SCHEDULE(STATIC)
     DO j = tdims%j_start,tdims%j_end
       DO i = tdims%i_start,tdims%i_end
+        Lc_full = lc - (cl_cpm - cpv_cpm) * (tl_1(i,j) - tm)
+        Lf_full = lf - (ci_cpm - cl_cpm)  * (tl_1(i,j) - tm)
+        Ls_full = Lc_full + Lf_full
         d_t = tstar_sice_cat(i,j,n) - tl_1(i,j)
         IF (d_t > 0.05 .OR. d_t < -0.05) THEN
           alpha1_sice(i,j,n) = (qstar_ice_cat(i,j,n) - qs1(i,j)) / d_t
         ELSE IF (tl_1(i,j) > tm) THEN
-          alpha1_sice(i,j,n) = epsil * lc * qs1(i,j) *                         &
+          alpha1_sice(i,j,n) = epsil * Lc_full * qs1(i,j) *                    &
                       (1.0 + c_virtual * qs1(i,j)) /                           &
                       ( r * tl_1(i,j) * tl_1(i,j))
         ELSE
-          alpha1_sice(i,j,n) = epsil * ls * qs1(i,j) *                         &
+          alpha1_sice(i,j,n) = epsil * Ls_full * qs1(i,j) *                    &
                       (1.0 + c_virtual * qs1(i,j)) /                           &
                       ( r * tl_1(i,j) * tl_1(i,j))
         END IF
@@ -1165,15 +1179,18 @@ ELSE
 !$OMP DO SCHEDULE(STATIC)
   DO j = tdims%j_start,tdims%j_end
     DO i = tdims%i_start,tdims%i_end
+      Lc_full = lc - (cl_cpm - cpv_cpm) * (tl_1(i,j) - tm)
+      Lf_full = lf - (ci_cpm - cl_cpm)  * (tl_1(i,j) - tm)
+      Ls_full = Lc_full + Lf_full
       d_t = tstar_sice_cat(i,j,1) - tl_1(i,j)
       IF (d_t > 0.05 .OR. d_t < -0.05) THEN
         alpha1_sice(i,j,1) = (qstar_ice(i,j) - qs1(i,j)) / d_t
       ELSE IF (tl_1(i,j) > tm) THEN
-        alpha1_sice(i,j,1) = epsil * lc * qs1(i,j) *                           &
+        alpha1_sice(i,j,1) = epsil * Lc_full * qs1(i,j) *                      &
                     (1.0 + c_virtual * qs1(i,j)) /                             &
                     ( r * tl_1(i,j) * tl_1(i,j))
       ELSE
-        alpha1_sice(i,j,1) = epsil * ls * qs1(i,j) *                           &
+        alpha1_sice(i,j,1) = epsil * Ls_full * qs1(i,j) *                      &
                     (1.0 + c_virtual * qs1(i,j)) /                             &
                     ( r * tl_1(i,j) * tl_1(i,j))
       END IF

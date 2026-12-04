@@ -30,14 +30,15 @@ SUBROUTINE elevate (                                                           &
 USE atm_fields_bounds_mod, ONLY: tdims
 USE theta_field_sizes, ONLY: t_i_length, t_j_length
 
+USE jules_cpm_mod,        ONLY: cpv_cpm, cl_cpm
 USE planet_constants_mod, ONLY:                                                &
-  cp, c_virtual,                                                               &
+  cpd => cp, c_virtual,                                                        &
   grcp,                                                                        &
     ! Dry adiabatic lapse rate
   g, r, repsilon
 USE dewpnt_mod, ONLY: dewpnt
 
-USE water_constants_mod, ONLY: lc
+USE water_constants_mod, ONLY: lc, tm
 USE qsat_mod, ONLY: qsat
 
 USE jules_water_tracers_mod, ONLY: l_wtrac_jls, wtrac_calc_ratio_fn_jules
@@ -109,8 +110,12 @@ REAL(KIND=real_jlslsm) ::                                                      &
                         ! Height at which air becomes saturated
 ,delevation                                                                    &
                         ! Height to adjust climate by
-,ratio_wt
+,ratio_wt                                                                      &
                         ! Water tracer to water ratio at lowest atmos level
+,cpm                                                                           &
+                        ! Moist heat capacity at grid point
+,Lc_full
+                        ! Temperature-dependent condensation latent heat
 ! Scalars
 INTEGER ::                                                                     &
  i,j                                                                           &
@@ -135,10 +140,11 @@ IF (lhook) CALL dr_hook(ModuleName//':'//RoutineName,zhook_in,zhook_handle)
 ! Calculate the dew point temperature
 CALL dewpnt(qw_1,pstar,tl_1,t_i_length * t_j_length,tdew)
 
-!$OMP PARALLEL DEFAULT(NONE) PRIVATE(n,l,i,j,k,delevation,tv,salr,z)           &
+!$OMP PARALLEL DEFAULT(NONE) PRIVATE(n,l,i,j,k,delevation,tv,salr,z,           &
+!$OMP                                cpm,Lc_full)                              &
 !$OMP SHARED(nsurft,land_pts,t_elev,q_elev,surft_pts,surft_index,land_index,   &
 !$OMP        t_i_length,l_elev_absolute_height,surf_hgt,z_land,tl_1,grcp,      &
-!$OMP        tdew,qw_1,c_virtual,r,g,repsilon,cp,pstar)
+!$OMP        tdew,qw_1,c_virtual,r,g,repsilon,cpd,cpv_cpm,cl_cpm,pstar)
 
 ! Initialise output arrays (for clarity and safety).
 !$OMP DO SCHEDULE(STATIC) COLLAPSE(2)
@@ -171,8 +177,10 @@ DO n = 1,nsurft
       ! dew point temperature
 
       tv = tdew(i,j) * (1.0 + c_virtual * qw_1(i,j))
-      salr = g  * (1.0 + lc * qw_1(i,j) / (r * tv * (1.0 - qw_1(i,j)))) /      &
-             ( cp + lc**2.0 * qw_1(i,j) * repsilon /                           &
+      cpm = cpd + cpv_cpm * qw_1(i,j)
+      Lc_full = lc - (cl_cpm - cpv_cpm) * (tdew(i,j) - tm)
+      salr = g  * (1.0 + Lc_full * qw_1(i,j) / (r * tv * (1.0 - qw_1(i,j)))) / &
+             ( cpm + Lc_full**2.0 * qw_1(i,j) * repsilon /                     &
                       (r * tv**2.0 * (1.0 - qw_1(i,j))))
 
       z = (tl_1(i,j) - tdew(i,j)) / grcp

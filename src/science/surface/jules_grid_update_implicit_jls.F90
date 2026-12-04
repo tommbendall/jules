@@ -44,10 +44,13 @@ SUBROUTINE jules_grid_update_implicit (                                        &
  fqw_surft,fqw_1,ftl_1,ftl_surft,taux_land,taux_ssi,tauy_land,tauy_ssi,        &
  taux_land_star,tauy_land_star,taux_ssi_star, tauy_ssi_star,                   &
 ! OUT data required elsewhere in UM system :
- e_sea,h_sea,taux_1,tauy_1,ice_fract_cat_use                                   &
+ e_sea,h_sea,taux_1,tauy_1,ice_fract_cat_use,                                  &
+ ! IN moisture and surface temperatures
+ qw_1,tstar_surft,tstar_sea,tstar_sice                                         &
  )
 
-USE planet_constants_mod,     ONLY: cp
+USE planet_constants_mod,     ONLY: cpd => cp
+USE jules_cpm_mod,            ONLY: cpv_cpm
 
 USE atm_fields_bounds_mod,    ONLY:                                            &
   tdims, udims, vdims, pdims, udims_s, vdims_s
@@ -98,7 +101,15 @@ REAL(KIND=real_jlslsm), INTENT(IN) ::                                          &
 ,snow_surft(land_pts,nsurft)
                              ! IN Lying snow on tiles (kg/m2)
 
-! (d) Sea/sea-ice data.
+REAL(KIND=real_jlslsm), INTENT(IN) ::                                          &
+ qw_1(tdims%i_start:tdims%i_end,tdims%j_start:tdims%j_end)                     &
+                             ! IN Total water mixing ratio at level 1 (kg/kg)
+,tstar_surft(land_pts,nsurft)                                                  &
+                             ! IN Surface temperature for land tiles (K)
+,tstar_sea(tdims%i_start:tdims%i_end,tdims%j_start:tdims%j_end)                &
+                             ! IN Surface temperature for open sea (K)
+,tstar_sice(tdims%i_start:tdims%i_end,tdims%j_start:tdims%j_end,nice_use)
+                             ! IN Surface temperature for sea-ice categories (K)
 REAL(KIND=real_jlslsm), INTENT(IN) ::                                          &
  ice_fract(tdims%i_start:tdims%i_end,tdims%j_start:tdims%j_end)                &
                              ! IN Fraction of gridbox covered by
@@ -301,6 +312,8 @@ INTEGER ::                                                                     &
               ! LOCAL Loop counter (horizontal field index).
 ,n            ! LOCAL Loop counter (tile index).
 
+REAL(KIND=real_jlslsm) :: cpm  ! Moist heat capacity (J/kg/K)
+
 INTEGER(KIND=jpim), PARAMETER :: zhook_in  = 0
 INTEGER(KIND=jpim), PARAMETER :: zhook_out = 1
 REAL(KIND=jprb)               :: zhook_handle
@@ -353,13 +366,14 @@ CALL im_sf_pt2 (                                                               &
 ,tauy_land,tauy_land_star,tauy_ssi,tauy_ssi_star                               &
 ,fqw_surft,epot_surft,ftl_surft,fqw_ice,ftl_ice,e_sea,h_sea                    &
 ,l_correct                                                                     &
+,qw_1,tstar_surft,tstar_sea,tstar_sice                                         &
 )
 
 IF ( .NOT.  l_correct ) THEN
 !$OMP PARALLEL                                                                 &
 !$OMP DEFAULT(NONE)                                                            &
-!$OMP PRIVATE(j,i)                                                             &
-!$OMP SHARED(tdims,ftl_1,cp)
+!$OMP PRIVATE(j,i,cpm)                                                         &
+!$OMP SHARED(tdims,ftl_1,qw_1,cpd,cpv_cpm)
 
   !-----------------------------------------------------------------------
   ! 6.1 Convert FTL to sensible heat flux in Watts per square metre.
@@ -368,7 +382,8 @@ IF ( .NOT.  l_correct ) THEN
 !$OMP DO SCHEDULE(STATIC)
   DO j = tdims%j_start,tdims%j_end
     DO i = tdims%i_start,tdims%i_end
-      ftl_1(i,j) = ftl_1(i,j) * cp
+      cpm = cpd + cpv_cpm * qw_1(i,j)
+      ftl_1(i,j) = ftl_1(i,j) * cpm
     END DO
   END DO
 !$OMP END DO NOWAIT

@@ -13,6 +13,7 @@ MODULE jules_surface_mod
 
 USE water_constants_mod, ONLY: lc, lf
 USE missing_data_mod, ONLY: imdi, rmdi
+USE jules_cpm_mod, ONLY: set_jules_cp_coeffs
 
 USE um_types, ONLY: real_jlslsm
 
@@ -289,6 +290,17 @@ REAL(KIND=real_jlslsm) ::                                                      &
         ! Factors in expressions for limitation of photosynthesis by transport
         ! of products, for C3 and C4 respectively, in the Collatz model.
 
+!~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+!  Parameter for controlling heat capacity
+INTEGER :: jules_cp = imdi
+      ! Switch for moist heat capacity of air
+      !   0 : No heat capacity (default)
+      !   1 : Dry heat capacity (cpd)
+      !   2 : Moist heat capacity (hcapv, hcapw, hcapi)
+
+INTEGER, PARAMETER :: jules_cp_none = 0
+INTEGER, PARAMETER :: jules_cp_dry = 1
+INTEGER, PARAMETER :: jules_cp_moist = 2
 
 !-----------------------------------------------------------------------------
 ! Single namelist definition for UM and standalone
@@ -302,7 +314,7 @@ NAMELIST  / jules_surface/                                                     &
     l_elev_land_ice, l_urban2t, l_mo_buoyancy_calc,                            &
 ! Parameters
     orog_drag_param, beta_cnv_bl, anthrop_heat_mean, hleaf, hwood, beta1,      &
-    beta2, fwe_c3, fwe_c4
+    beta2, fwe_c3, fwe_c4, jules_cp
 
 CHARACTER(LEN=*), PARAMETER, PRIVATE :: ModuleName='JULES_SURFACE_MOD'
 
@@ -503,6 +515,14 @@ IF ( l_urban2t ) THEN
 
 END IF
 
+! Check the heat capacity input, then set the actual values to use
+if ( jules_cp < jules_cp_none .or. jules_cp > jules_cp_moist ) then
+  errcode = 101
+  CALL ereport(RoutineName, errcode,                                           &
+               ": jules_cp should be 0, 1 or 2")
+end if
+CALL set_jules_cp_coeffs(jules_cp, jules_cp_none, jules_cp_dry, jules_cp_moist)
+
 END SUBROUTINE check_jules_surface
 
 SUBROUTINE print_nlist_jules_surface()
@@ -609,6 +629,9 @@ CALL jules_print('jules_surface', lineBuffer)
 WRITE(lineBuffer, *) '  fwe_c4 = ', fwe_c4
 CALL jules_print('jules_surface', lineBuffer)
 
+WRITE(lineBuffer, *) '  jules_cp = ', jules_cp
+CALL jules_print('jules_surface', lineBuffer)
+
 CALL jules_print('jules_surface',                                              &
     '- - - - - - end of namelist - - - - - -')
 
@@ -662,6 +685,7 @@ TYPE :: my_namelist
   INTEGER :: fd_hill_option
   INTEGER :: srf_ex_cnv_gust
   INTEGER :: anthrop_heat_option
+  INTEGER :: jules_cp
   REAL(KIND=real_jlslsm) :: orog_drag_param
   REAL(KIND=real_jlslsm) :: beta_cnv_bl
   REAL(KIND=real_jlslsm) :: anthrop_heat_mean
@@ -711,6 +735,7 @@ IF (mype == 0) THEN
   my_nml % orog_drag_param    = orog_drag_param
   my_nml % beta_cnv_bl        = beta_cnv_bl
   my_nml % anthrop_heat_option  = anthrop_heat_option
+  my_nml % jules_cp           = jules_cp
   my_nml % anthrop_heat_mean  = anthrop_heat_mean
   my_nml % hleaf              = hleaf
   my_nml % hwood              = hwood

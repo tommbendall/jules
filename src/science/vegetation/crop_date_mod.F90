@@ -315,7 +315,9 @@ USE conversions_mod, ONLY:                                                     &
 
 USE water_constants_mod, ONLY:                                                 &
   ! imported scalar parameters
-  lc   ! latent heat of condensation of water at 0degc (J kg-1).
+  lc, tm   ! latent heat of condensation of water at 0degc (J kg-1).
+
+USE jules_cpm_mod, ONLY: cpv_cpm, cl_cpm
 
 USE conversions_mod, ONLY:                                                     &
   ! imported scalar parameters
@@ -386,6 +388,8 @@ REAL(KIND=real_jlslsm) ::                                                      &
     ! Multi-year average daily potential evaporation (mm).
   epot_tmp(land_pts,ndpy)
     ! Potential evaporation (mm).
+
+REAL(KIND=real_jlslsm) :: Lc_full
 
 !-----------------------------------------------------------------------------
 ! End of header
@@ -477,7 +481,8 @@ DO l = 1,land_pts
       tl_av(l,i)   = tl_av(l,i) / REAL(ic(l,i))
       prec_av(l,i) = prec_av(l,i) / REAL(ic(l,i)) * rsec_per_day
         ! convert to mm/day
-      epot_av(l,i) = epot_av(l,i) / REAL(ic(l,i)) * rsec_per_day / lc
+      Lc_full = lc - (cl_cpm - cpv_cpm) * (tl_av(l,i) - tm)
+      epot_av(l,i) = epot_av(l,i) / REAL(ic(l,i)) * rsec_per_day / Lc_full
         ! convert from W/m2 to mm/day
     END IF
 
